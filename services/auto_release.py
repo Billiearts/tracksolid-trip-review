@@ -1,35 +1,13 @@
 """
 services/auto_release.py — background worker that closes stale
 `truck_assignments` rows when their truck has come back from a trip.
-
-This is what makes auto-release actually work without requiring anyone
-to be looking at the Live page. It runs a sweep every
-`SWEEP_INTERVAL_SECONDS` (default 120 s).
-
-Design
-------
-* One DB query lists every open assignment.
-* For each truck, `fleet_state.current_state()` tells us where it is.
-* If the state is `yard` / `waiting` / `maintenance` / `fueling` /
-  `loading`, the assignment is released with reason `trip_ended`.
-* If the state is `on_road`, `trip_time`, or `unknown`, the assignment
-  stays open. `unknown` means we couldn't determine the state — it is
-  not proof the truck is home, so we never release on it.
-* A `None` state (lookup failure) also leaves the assignment open.
-
-Public API
-----------
-  start()             — idempotent; call from app.py post-fork
-  stop()              — graceful shutdown
-  force_sweep_now()   — manual trigger, returns dict with counts
-  last_sweep()        — dict with timestamp + counts (for UI display)
 """
 from __future__ import annotations
 
 import logging
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 log = logging.getLogger(__name__)
 
@@ -43,13 +21,9 @@ RELEASE_GROUPS = {
     "maintenance",
     "fueling",
     "loading",
-    "weighing",  
-    "waybill", 
+    "weighing",
+    "waybill",
 }
-
-# Anything not in RELEASE_GROUPS is treated as "leave the assignment
-# open". That explicitly includes on_road, trip_time, and unknown —
-# unknown is not proof of anything and we never release on it.
 
 _thread: threading.Thread | None = None
 _stop_evt = threading.Event()
@@ -91,6 +65,37 @@ def _list_open_assignments() -> list[dict]:
         return []
 
 
+def _truck_had_trip_since(imei: str, since: datetime) -> bool:
+    """
+    Check if the truck actually went out on a trip after `since`.
+    Returns True if there was an 'enter' event for TRIP TIME or HAULAGE EXIT.
+    """
+    from jimi import fetch_alarms_chunked, RateLimitExceeded
+    from services.fleet_state import _event_kind, _fence_name, _fence_geoid, _parse_ts, classify_fence
+
+    end = datetime.now(timezone.utc)
+    try:
+        alarms = fetch_alarms_chunked(imei, since, end) or []
+    except Exception as exc:
+        log.warning("auto_release: failed to fetch history for %s: %s", imei, exc)
+        return True  # Fail-safe: assume it did go on a trip so we don't block release
+
+    for a in alarms:
+        kind = _event_kind(a)
+        if kind != "enter":
+            continue
+            
+        name = _fence_name(a)
+        geoid = _fence_geoid(a)
+        group = classify_fence(name, geoid)
+        
+        # If we see an 'enter' event for trip_time or on_road fences, it left the yard.
+        if group in ("trip_time", "on_road"):
+            return True
+            
+    return False
+
+
 def sweep_once() -> dict:
     """Run one release sweep. Safe to call from the worker or by hand."""
     from services import fleet_state
@@ -108,6 +113,8 @@ def sweep_once() -> dict:
         if not imei:
             errors += 1
             continue
+
+        # 1. Check the current state of the truck
         try:
             state = fleet_state.current_state(imei)
         except RateLimitExceeded:
@@ -118,21 +125,32 @@ def sweep_once() -> dict:
             errors += 1
             continue
 
-        # state is None means we couldn't determine the state (fetch
-        # failed). Leave the assignment open — never release on a
-        # lookup failure.
         if state is None:
-            log.info(
-                "auto_release: state lookup failed for %s (assignment %s); "
-                "leaving assignment open", imei, row["id"],
-            )
             errors += 1
             continue
 
         group = state.get("group")
+        
+        # 2. Only look at trucks that are currently in a yard group
         if group not in RELEASE_GROUPS:
-            # on_road / trip_time / unknown — keep the assignment.
             continue
+
+        # 3. Verify the truck actually went on a trip after being assigned
+        assigned_at_str = row.get("assigned_at")
+        try:
+            assigned_at = datetime.fromisoformat(assigned_at_str.replace("Z", "+00:00"))
+            # Give it a 1-minute buffer to account for clock skew
+            since = assigned_at - timedelta(minutes=1) 
+        except Exception:
+            # If we can't parse the assignment time, fall back to 24 hours ago
+            since = datetime.now(timezone.utc) - timedelta(hours=24)
+
+        if not _truck_had_trip_since(imei, since):
+            # The truck never entered a trip fence. It's just sitting in the yard.
+            # Do not release.
+            continue
+
+        # 4. The truck is in the yard, AND it went on a trip recently. Release!
         try:
             drivers_svc.release_assignment(row["id"], reason="trip_ended")
             released += 1
@@ -172,14 +190,12 @@ def sweep_once() -> dict:
 # ---------------------------------------------------------------------------
 
 def _loop():
-    # small start jitter so we don't hammer Tracksolid right at boot
     _stop_evt.wait(5 + (_SWEEP_JITTER_SECONDS * 0.1))
     while not _stop_evt.is_set():
         try:
             sweep_once()
         except Exception:
             log.exception("auto_release: sweep crashed")
-        # wait for interval (or shutdown)
         _stop_evt.wait(SWEEP_INTERVAL_SECONDS)
 
 
