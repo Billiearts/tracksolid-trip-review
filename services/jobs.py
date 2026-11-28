@@ -5,6 +5,11 @@ Thin wrapper around `services.reports_repo`. Every row now carries an
 optional `driver_id` / `driver_name` pair, populated when the report
 came from a driver search. `add_job()` and `all_jobs_sorted_for()` are
 the two call sites that needed extending; everything else is unchanged.
+
+`mark_done()` now forwards `filename` so a bulk export sets both
+`status='done'` AND `filename` in one write. Without that the reports
+list's Download button stayed hidden until the user manually
+regenerated the workbook.
 """
 from __future__ import annotations
 
@@ -51,8 +56,10 @@ def mark_running(report_id: str) -> None:
     reports_repo.mark_running(report_id)
 
 
-def mark_done(report_id: str, filesize_bytes: int | None = None) -> None:
-    reports_repo.mark_done(report_id, filesize_bytes=filesize_bytes)
+def mark_done(report_id: str, filesize_bytes: int | None = None,
+              filename: str | None = None) -> None:
+    reports_repo.mark_done(report_id, filesize_bytes=filesize_bytes,
+                           filename=filename)
 
 
 def mark_failed(report_id: str, error: str) -> None:

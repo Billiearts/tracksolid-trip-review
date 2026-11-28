@@ -8,9 +8,9 @@ A "job" is one of:
 Items now carry driver attribution:
     driver_id    — FK to public.drivers(id), nullable.
     driver_name  — denormalised snapshot of the driver's name, nullable.
-Both are passed straight through from create_preview_job() to the worker.
-
-Public API unchanged plus two new fields in the item payload.
+Both are passed straight through from create_preview_job() to the worker,
+AND backfilled from the worker's computed result in mark_item_done() so
+the preview table and the eventual export always agree.
 """
 from __future__ import annotations
 
@@ -334,13 +334,29 @@ def mark_item_running(item_id: str) -> None:
 
 
 def mark_item_done(item_id: str, computed: dict) -> None:
+    """Persist a finished item, backfilling driver attribution.
+
+    `compute_report()` resolves the driver from the truck-assignment
+    window and stores it on `computed["driver_id"]` /
+    `computed["driver_name"]`. The item row was created at enqueue time
+    from whatever the caller had on hand (often the blank Tracksolid
+    driverName), so we backfill the resolved values here. Without this
+    the preview table reads the stale item row and shows "keep
+    automatic" even though the eventual export has the name.
+    """
     client = admin_client()
-    client.table("report_job_items").update({
+    payload = {
         "status":        "done",
         "computed_json": _to_jsonable(computed),
         "finished_at":   _now_iso(),
         "error":         None,
-    }).eq("id", item_id).execute()
+    }
+    if computed.get("driver_name"):
+        payload["driver_name"] = computed["driver_name"]
+    if computed.get("driver_id"):
+        payload["driver_id"] = computed["driver_id"]
+
+    client.table("report_job_items").update(payload).eq("id", item_id).execute()
 
 
 def mark_item_failed(item_id: str, error: str) -> None:

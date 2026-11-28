@@ -8,6 +8,12 @@ Two nullable columns carry driver attribution:
                     generation time, kept even if the driver is later
                     renamed or soft-deleted, so a saved report's header
                     doesn't silently change under the user's feet.
+
+`mark_done()` now accepts and persists `filename`. Bulk exports used to
+leave `filename` NULL on the completed row, which made the reports
+list hide the Download button until the user manually regenerated the
+workbook. Writing both `status='done'` and `filename` in the same
+UPDATE makes the row immediately downloadable.
 """
 from __future__ import annotations
 
@@ -108,7 +114,17 @@ def mark_running(report_id: str) -> None:
     }).eq("id", report_id).execute()
 
 
-def mark_done(report_id: str, filesize_bytes: int | None = None) -> None:
+def mark_done(report_id: str, filesize_bytes: int | None = None,
+              filename: str | None = None) -> None:
+    """Mark a report finished. Persist `filename` alongside `status`.
+
+    The reports-list template only shows the Download button when
+    `status == 'done'` AND `filename` is set. Bulk exports used to
+    finish with a NULL filename, so the button stayed hidden until
+    the user opened the report and regenerated it. Writing both fields
+    in one UPDATE makes the row downloadable the moment the worker
+    finishes.
+    """
     client = admin_client()
     payload = {
         "status":      "done",
@@ -117,6 +133,8 @@ def mark_done(report_id: str, filesize_bytes: int | None = None) -> None:
     }
     if filesize_bytes is not None:
         payload["filesize_bytes"] = filesize_bytes
+    if filename:
+        payload["filename"] = filename
     client.table("reports").update(payload).eq("id", report_id).execute()
 
 

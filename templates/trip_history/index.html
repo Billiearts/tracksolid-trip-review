@@ -128,7 +128,6 @@
             <th>Driver</th>
             <th>Truck</th>
             <th>Duration</th>
-            <th>Distance</th>
           </tr>
         </thead>
         <tbody>
@@ -149,10 +148,6 @@
                 {% set h = t.duration_s // 3600 %}
                 {% set m = (t.duration_s % 3600) // 60 %}
                 {{ '%dh %02dm'|format(h, m) }}
-              </td>
-              <td>
-                {% if t.distance %}{{ '%.1f'|format(t.distance) }} km
-                {% else %}—{% endif %}
               </td>
             </tr>
           {% endfor %}

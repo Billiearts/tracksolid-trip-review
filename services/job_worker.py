@@ -27,7 +27,14 @@ Driver attribution:
   Both are passed through to `compute_report` so the resulting
   `computed` dict knows which driver it belongs to, which is what
   `write_bulk_excel` and `report_excel.fill_sheet` use for the sheet
-  header and for driver-keyed naming.
+  header.
+
+Bulk export naming:
+  Bulk exports always name sheets by truck, never by driver. The old
+  auto-switch to `naming_field="driver"` whenever every trip had a
+  driver was wrong — after the driver-attribution fix almost every
+  trip has one, so the truck identity silently disappeared from the
+  workbook. Truck naming is the spec.
 """
 from __future__ import annotations
 
@@ -288,11 +295,12 @@ def _run_export_job(job: dict) -> None:
 
     per_trip_manual = row.get("manual_json") or {}
 
-    # If every trip in the export carries a driver_id, the bulk workbook
-    # is named by driver instead of by truck.
+    # Bulk exports are ALWAYS named by truck. The previous auto-switch
+    # to `naming_field="driver"` whenever every trip had a driver meant
+    # that, after the driver-attribution fix, almost every bulk export
+    # silently lost the truck identity from the sheet names. Truck
+    # naming is the spec.
     naming_field = "truck"
-    if reports and all(r.get("driver_id") for r in reports):
-        naming_field = "driver"
 
     filename = row["filename"]
     out_path = OUTPUT_DIR / filename
@@ -327,7 +335,15 @@ def _run_export_job(job: dict) -> None:
             reports_row_id,
         )
 
-    jobs_service.mark_done(reports_row_id, filesize_bytes=size)
+    # Persist the filename on the reports row alongside status='done'.
+    # Without this the list template can't render the Download button
+    # because it requires `status == 'done' AND filename`. The row was
+    # created with a filename at insert time, but nothing has re-written
+    # it since, so any path that touches the row (e.g. a failed retry)
+    # could leave it blank. Passing it explicitly here makes the state
+    # self-healing.
+    jobs_service.mark_done(reports_row_id, filesize_bytes=size,
+                           filename=filename)
     report_jobs.mark_job_done(job_id)
     log.info("worker: export job %s done (%d trips, %d bytes)",
              job_id, len(reports), size or 0)

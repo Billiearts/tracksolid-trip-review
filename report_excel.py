@@ -655,6 +655,14 @@ def _sanitise_sheet_name(name, existing):
 
 
 def _sheet_label_for(report: dict, naming_field: str) -> str:
+    """Return the label used to build this report's sheet name.
+
+    Truck mode (default) is always truck_id. Driver mode uses the
+    resolved driver name if one exists, and otherwise falls back to the
+    truck — never to a blank string. This is what stops a bulk export
+    from silently naming every sheet after the same driver and losing
+    the truck identity.
+    """
     if naming_field == "driver":
         name = (report.get("driver_name") or "").strip()
         if name:
