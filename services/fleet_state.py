@@ -26,21 +26,22 @@ coarse `yard` / `trip_time` groups — so the state reflects "inside the
 most specific fence the truck entered", not "whichever event happened
 to sort last".
 
-Confirmed geoid → group mapping (from a 90-day probe, 2026-10-22):
-    436b0137507246a39e9a238757243c18  MAINTENANCE TIME  → maintenance
+Confirmed geoid → group mapping (from a 90-day probe, 2026-11-28):
+    # Awaso Yard (Sub-fences)
     399c56a446b744dba1fee699e2085d59  GBC AWASO         → yard
+    436b0137507246a39e9a238757243c18  MAINTENANCE TIME  → maintenance
     289bc06f1ce14986a997ab67879009c4  FUELING TIME      → fueling
+    2d5fa44addce43edb77bccf771c11532  FUEL AND WAYBILL  → fueling
     442f6190169049cd8b40f648b911a6ab  WAITING TIME      → waiting
     8a8aa3c24cb34f009668c9d04bcac144  LOADED AND PARKED → loading
     0af0240624d648e98c6d4d2b283cc738  WEIGHING TIME     → weighing
-    2d5fa44addce43edb77bccf771c11532  FUEL AND WAYBILL  → fueling
     1a1843ca492b40afacd816f4be83bb52  WAYBILL TIME      → waybill
+
+    # Trip / On-road (Only Awaso exit fences and Trip Time)
     791a3bb604ef41cfa302e5dc8f2c356c  TRIP TIME GBC     → trip_time
     6c5a0541387f4fa0af8cd7d334efa857  GBC TRIP TIME     → trip_time
-    03fe5d6b7f4649ed9f3fce280abd813e  GBC TAKORADI      → yard
     8dbfef0c6d214015afdaf2b868c32c2e  GBC EXITED        → on_road
     6d7102fd81924c4ebd708c3de4927334  HAULAGE TRUCKS EXIT → on_road
-    2e9cc908c42e4c808b6245e9eed97760  TAKORADI ENTRY    → yard
 
 Public API
 ----------
@@ -85,17 +86,8 @@ STATE_TTL_SECONDS = 90
 
 # Primary classification: geoid (stable across renames) → group.
 GEOID_GROUPS = {
-    # Yards
+    # Awaso Yard (Sub-fences)
     "399c56a446b744dba1fee699e2085d59": "yard",           # GBC AWASO
-    "03fe5d6b7f4649ed9f3fce280abd813e": "yard",           # GBC TAKORADI
-    "2e9cc908c42e4c808b6245e9eed97760": "yard",           # TAKORADI ENTRY
-    # Trip
-    "791a3bb604ef41cfa302e5dc8f2c356c": "trip_time",      # TRIP TIME GBC
-    "6c5a0541387f4fa0af8cd7d334efa857": "trip_time",      # GBC TRIP TIME
-    # On-road / exited
-    "8dbfef0c6d214015afdaf2b868c32c2e": "on_road",        # GBC EXITED
-    "6d7102fd81924c4ebd708c3de4927334": "on_road",        # HAULAGE TRUCKS EXIT
-    # Yard sub-zones
     "436b0137507246a39e9a238757243c18": "maintenance",    # MAINTENANCE TIME
     "289bc06f1ce14986a997ab67879009c4": "fueling",        # FUELING TIME
     "2d5fa44addce43edb77bccf771c11532": "fueling",        # FUEL AND WAYBILL
@@ -103,6 +95,12 @@ GEOID_GROUPS = {
     "8a8aa3c24cb34f009668c9d04bcac144": "loading",        # LOADED AND PARKED
     "0af0240624d648e98c6d4d2b283cc738": "weighing",       # WEIGHING TIME
     "1a1843ca492b40afacd816f4be83bb52": "waybill",        # WAYBILL TIME
+
+    # Trip / On-road (Only Awaso exit fences and Trip Time)
+    "791a3bb604ef41cfa302e5dc8f2c356c": "trip_time",      # TRIP TIME GBC
+    "6c5a0541387f4fa0af8cd7d334efa857": "trip_time",      # GBC TRIP TIME
+    "8dbfef0c6d214015afdaf2b868c32c2e": "on_road",        # GBC EXITED
+    "6d7102fd81924c4ebd708c3de4927334": "on_road",        # HAULAGE TRUCKS EXIT
 }
 
 # Fallback: if a geoid isn't in GEOID_GROUPS, match the display name.
@@ -121,7 +119,6 @@ NAME_GROUPS = {
     "EXITED":    "on_road",
     "EXIT":      "on_road",
     "AWASO":     "yard",
-    "TAKORADI":  "yard",
 }
 
 # Tiebreak priority among same-timestamp events. Higher = wins.
@@ -210,26 +207,11 @@ def _parse_ts(s) -> datetime | None:
 
 
 # ---------------------------------------------------------------------------
-# Alarm field extraction — matched against real Tracksolid payloads
-# (2026-11-28). The real fields are:
-#
-#   alertTypeId  : "in" | "out" | "ACC_ON" | "ACC_OFF" | ...
-#   alarmTypeName: "Enter geo-fence(MAINTENANCE TIME)" | "ACC ON" | ...
-#   geoid        : "436b0137..." (empty string for non-fence alarms)
-#   alertTime    : "YYYY-MM-DD HH:MM:SS" (UTC)
-#   status       : "in" | "out" (mirrors alertTypeId)
-#
-# ACC_ON / ACC_OFF have alertTypeId values that are NOT in/out, so
-# _event_kind correctly returns None for them and they're skipped.
+# Alarm field extraction
 # ---------------------------------------------------------------------------
 
 def _event_kind(alarm: dict) -> str | None:
-    """Return 'enter' | 'exit' | None.
-
-    Tracksolid sends the fence event kind in `alertTypeId` (values 'in'
-    / 'out') and mirrors it into `status`. Older clients may send it
-    in `alertId` / `eventType` / `type`, or numeric codes 24 / 25.
-    """
+    """Return 'enter' | 'exit' | None."""
     raw = (
         alarm.get("alertTypeId")
         or alarm.get("alert_type_id")
@@ -250,7 +232,6 @@ def _event_kind(alarm: dict) -> str | None:
 
 
 def _fence_name(alarm: dict) -> str:
-    """Fence name lives in `alarmTypeName` on the real API."""
     return (
         alarm.get("alarmTypeName")
         or alarm.get("alarm_type_name")
@@ -278,23 +259,7 @@ def _fence_geoid(alarm: dict) -> str:
 # ---------------------------------------------------------------------------
 
 def _fetch_latest_fence_event(imei: str):
-    """Return:
-         - a dict      : latest fence event found
-         - None        : fetch succeeded, no fence events in window
-         - FETCH_FAILED: fetch failed (network / remote closed / parse)
-
-    Tiebreaking when multiple events share the same `alertTime`:
-      1. Latest timestamp wins.
-      2. `enter` beats `exit` — a truck crossing two overlapping fences
-         in one GPS fix fires enter/exit pairs for each; if it entered
-         ANY fence in that fix, that's the state we want to reflect.
-      3. Among `enter` events, more-specific sub-zones beat coarse
-         groups (maintenance > trip_time > yard), because a truck in
-         MAINTENANCE TIME is also inside GBC AWASO but the sub-zone is
-         the more informative label.
-      4. Deterministic fallback by fence name so the result is stable
-         across runs.
-    """
+    """Return latest fence event, None (no events), or FETCH_FAILED."""
     from jimi import fetch_alarms_chunked, RateLimitExceeded
 
     end   = _now()
@@ -337,10 +302,6 @@ def _fetch_latest_fence_event(imei: str):
 
     def sort_key(ev):
         grp = classify_fence(ev["name"], ev["geoid"]) or ""
-        # With reverse=True on the sort call, larger tuples win.
-        # So:  enter=1 > exit=0  (enter wins ties),
-        #      subzone=4 > yard=1 (sub-zone wins ties),
-        #      latest timestamp wins across different `at` values.
         return (
             ev["at"],
             1 if ev["kind"] == "enter" else 0,
@@ -363,13 +324,9 @@ def _compute_state(imei: str) -> dict | None:
         return None
 
     if ev is FETCH_FAILED:
-        # We could not determine state. Returning None tells callers
-        # "we don't know" — the auto-release sweep will leave any open
-        # assignment on this truck alone.
         return None
 
     if ev is None:
-        # Fetch succeeded; truck just hasn't hit a fence in 36h.
         return {
             "imei":      imei,
             "group":     "unknown",
@@ -384,13 +341,12 @@ def _compute_state(imei: str) -> dict | None:
     inside = True
 
     if ev["kind"] == "exit":
-        # Latest event is an EXIT. Where does that put us?
         if group == "yard":
             group = "on_road"
         elif group == "trip_time":
-            group = "yard"     # left TRIP TIME → back in yard
+            group = "yard"
         else:
-            group = "unknown"  # left a workshop/fuel/loading area
+            group = "unknown"
         inside = False
 
     return {
@@ -405,11 +361,6 @@ def _compute_state(imei: str) -> dict | None:
 
 
 def current_state(imei: str) -> dict | None:
-    """Return the cached (or fresh) state dict, or None on lookup failure.
-
-    None means: we cannot confirm the truck's state. Callers MUST NOT
-    interpret None as "the truck is back in the yard".
-    """
     if not imei:
         return None
 
@@ -428,7 +379,6 @@ def current_state(imei: str) -> dict | None:
         log.exception("fleet_state: current_state failed for %s", imei)
         return None
 
-    # Do NOT cache None — we want the next call to retry.
     if state is not None:
         with _cache_lock:
             _cache[imei] = {"state": state, "_cached_at": now}
