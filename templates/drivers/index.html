@@ -93,19 +93,16 @@
            href="{{ url_for('drivers.index', q=search,
                             view='all',
                             role=role_filter,
-                            inactive='1' if include_inactive else None,
                             deleted='1' if include_deleted else None) }}">All</a>
         <a class="seg-btn {% if view_filter == 'assigned' %}active{% endif %}"
            href="{{ url_for('drivers.index', q=search,
                             view='assigned',
                             role=role_filter,
-                            inactive='1' if include_inactive else None,
                             deleted='1' if include_deleted else None) }}">Assigned</a>
         <a class="seg-btn {% if view_filter == 'unassigned' %}active{% endif %}"
            href="{{ url_for('drivers.index', q=search,
                             view='unassigned',
                             role=role_filter,
-                            inactive='1' if include_inactive else None,
                             deleted='1' if include_deleted else None) }}">Unassigned</a>
       </div>
     </div>
@@ -117,25 +114,15 @@
            href="{{ url_for('drivers.index', q=search,
                             view=view_filter,
                             role='all',
-                            inactive='1' if include_inactive else None,
                             deleted='1' if include_deleted else None) }}">All</a>
         {% for rc in role_choices %}
           <a class="seg-btn {% if role_filter == rc.value %}active{% endif %}"
              href="{{ url_for('drivers.index', q=search,
                               view=view_filter,
                               role=rc.value,
-                              inactive='1' if include_inactive else None,
                               deleted='1' if include_deleted else None) }}">{{ rc.label }}</a>
         {% endfor %}
       </div>
-    </div>
-
-    <div class="field-inline">
-      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer;">
-        <input type="checkbox" name="inactive" value="1"
-               {% if include_inactive %}checked{% endif %}>
-        Show inactive
-      </label>
     </div>
 
     {% if is_admin %}
@@ -226,14 +213,12 @@
         <a class="btn-edit"
            href="{{ url_for('drivers.index', page=result.page - 1, q=search,
                             view=view_filter, role=role_filter,
-                            inactive='1' if include_inactive else None,
                             deleted='1' if include_deleted else None) }}">← Prev</a>
       {% endif %}
       {% if result.has_more %}
         <a class="btn-edit"
            href="{{ url_for('drivers.index', page=result.page + 1, q=search,
                             view=view_filter, role=role_filter,
-                            inactive='1' if include_inactive else None,
                             deleted='1' if include_deleted else None) }}">Next →</a>
       {% endif %}
     </div>
@@ -242,9 +227,6 @@
 
 <script>
 (function () {
-  // Manual search only. Checkbox filters auto-submit; segmented filters
-  // are links and navigate on their own. The Search button (or Enter
-  // in the field) is the only way to apply a name/staff-ID query.
   const form = document.getElementById('driver-filter-form');
   if (!form) return;
 
