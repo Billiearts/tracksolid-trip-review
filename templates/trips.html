@@ -205,7 +205,8 @@
 
         {# ---------------- Truck groups ---------------- #}
         {% for g in truck_groups %}
-          <div class="truck-block" data-truck-imei="{{ g.imei }}"
+          {%- set group_key = g.group_key if g.group_key is defined and g.group_key else (g.imei or g.truck) -%}
+          <div class="truck-block" data-group-key="{{ group_key }}"
                style="margin-bottom: 1.75rem;">
             <div style="display: flex; justify-content: space-between;
                         align-items: baseline; margin-bottom: 0.5rem;
@@ -214,21 +215,24 @@
                 {{ g.truck }}
                 <span style="color: #888; font-weight: 400; font-size: 0.8rem;">
                   {% if g.imei %}&middot; IMEI {{ g.imei }}{% endif %}
+                  {% if g.truck_summary is defined and g.truck_summary and g.truck_summary != g.truck %}
+                    &middot; {{ g.truck_summary }}
+                  {% endif %}
                   &middot; {{ g.trips | length }} trip{{ 's' if g.trips | length != 1 else '' }}
                 </span>
               </h3>
               <div style="display: flex; align-items: center; gap: 0.6rem;">
-                <span class="truck-counter" data-imei="{{ g.imei }}"
+                <span class="truck-counter" data-group-key="{{ group_key }}"
                       style="font-size: 0.8rem; color: #666; font-variant-numeric: tabular-nums;">
                   0 selected
                 </span>
                 <button type="button" class="role-btn truck-select-all"
-                        data-truck-imei="{{ g.imei }}">
-                  Select all for this truck
+                        data-group-key="{{ group_key }}">
+                  Select all for this group
                 </button>
                 <button type="button" class="role-btn truck-clear-all"
-                        data-truck-imei="{{ g.imei }}">
-                  Clear this truck
+                        data-group-key="{{ group_key }}">
+                  Clear this group
                 </button>
               </div>
             </div>
@@ -249,7 +253,8 @@
                     <tr>
                       <td>
                         <input type="checkbox" class="trip-checkbox"
-                               data-truck="{{ g.truck }}"
+                               data-group-key="{{ group_key }}"
+                               data-truck="{{ t.truck or g.truck }}"
                                data-imei="{{ t.imei or g.imei }}"
                                data-driver="{{ g.driver_name or '' }}"
                                data-start="{{ t.start.strftime('%Y-%m-%d %H:%M:%S') }}"
@@ -320,13 +325,14 @@
       }
 
       function tickPerTruck() {
-        const byTruck = {};
+        const byGroup = {};
         boxes().forEach((b) => {
           if (!b.checked) return;
-          byTruck[b.dataset.imei] = (byTruck[b.dataset.imei] || 0) + 1;
+          const k = b.dataset.groupKey || '';
+          byGroup[k] = (byGroup[k] || 0) + 1;
         });
         document.querySelectorAll('.truck-counter').forEach((el) => {
-          const n = byTruck[el.dataset.imei] || 0;
+          const n = byGroup[el.dataset.groupKey] || 0;
           el.textContent = n + ' selected';
           el.style.color = n > 0 ? '#1e5f9e' : '#666';
         });
@@ -398,9 +404,9 @@
 
       document.querySelectorAll('.truck-select-all').forEach((btnEl) => {
         btnEl.addEventListener('click', function () {
-          const imei = btnEl.dataset.truckImei;
+          const key = btnEl.dataset.groupKey;
           document.querySelectorAll(
-            '.trip-checkbox[data-imei="' + imei + '"]'
+            '.trip-checkbox[data-group-key="' + CSS.escape(key) + '"]'
           ).forEach((b) => { b.checked = true; });
           sync();
         });
@@ -408,9 +414,9 @@
 
       document.querySelectorAll('.truck-clear-all').forEach((btnEl) => {
         btnEl.addEventListener('click', function () {
-          const imei = btnEl.dataset.truckImei;
+          const key = btnEl.dataset.groupKey;
           document.querySelectorAll(
-            '.trip-checkbox[data-imei="' + imei + '"]'
+            '.trip-checkbox[data-group-key="' + CSS.escape(key) + '"]'
           ).forEach((b) => { b.checked = false; });
           sync();
         });

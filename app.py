@@ -346,21 +346,33 @@ def _unique_drivers_from_reports(reports: list[dict]) -> list[str]:
 
 def _bulk_truck_label(reports: list[dict]) -> str:
     trucks = _unique_trucks_from_reports(reports)
+    drivers = _unique_drivers_from_reports(reports)
     if not trucks:
         return "Bulk"
     if len(trucks) == 1:
-        return trucks[0]
-    return f"Bulk ({len(trucks)} trucks)"
+        label = trucks[0]
+    else:
+        label = f"Bulk ({len(trucks)} trucks)"
+    if len(drivers) == 1:
+        label += f" · {drivers[0]}"
+    elif len(drivers) > 1:
+        label += f" · {len(drivers)} drivers"
+    return label
 
 
 def _bulk_safe_filename_label(reports: list[dict]) -> str:
     trucks = _unique_trucks_from_reports(reports)
+    drivers = _unique_drivers_from_reports(reports)
     if not trucks:
         return "Bulk"
     if len(trucks) == 1:
         label = trucks[0]
     else:
         label = f"Bulk {len(trucks)} trucks"
+    if len(drivers) == 1:
+        label += f" - {drivers[0]}"
+    elif len(drivers) > 1:
+        label += f" - {len(drivers)} drivers"
     return "".join(ch if ch.isalnum() or ch in " -" else "_"
                    for ch in label).strip()
 
@@ -1236,13 +1248,10 @@ def export():
         computed["driver_id"]   = drv_id
         computed["driver_name"] = drv_name
 
+    # Single-trip exports are named by truck, matching bulk. The
+    # driver_id is still carried on the report row for display.
     is_driver = bool(computed.get("driver_id"))
-    if is_driver:
-        primary = (computed.get("driver_name") or "").strip()
-        if not primary:
-            primary = computed["truck_id"]
-    else:
-        primary = computed["truck_id"]
+    primary = computed["truck_id"]
 
     safe_name = "".join(ch if ch.isalnum() or ch in " -" else "_"
                         for ch in primary).strip()
@@ -1342,15 +1351,10 @@ def _do_export_job_start(preview_job_id: str, mode: str):
 
     done_reports = [it["computed"] for it in done_items]
 
-    is_driver = _is_driver_export(done_reports)
-    if is_driver:
-        bulk_label  = _bulk_driver_label(done_reports)
-        safe_label  = _bulk_safe_driver_filename_label(done_reports)
-        naming_field = "driver"
-    else:
-        bulk_label  = _bulk_truck_label(done_reports)
-        safe_label  = _bulk_safe_filename_label(done_reports)
-        naming_field = "truck"
+    is_driver = _is_driver_export(done_reports)   # still used below for driver column
+    bulk_label  = _bulk_truck_label(done_reports)
+    safe_label  = _bulk_safe_filename_label(done_reports)
+    naming_field = "truck"
 
     suffix = ""
     if is_partial:
@@ -1773,10 +1777,11 @@ def report_edit_meta(report_id):
                     per_trip_manual[key] = {}
             before_manual = (existing.get(str(trip_index)) or {})
             after_manual  = per_trip_manual.get(str(trip_index), {})
-            naming = "driver" if _is_driver_export(reports) else "truck"
+            # Always truck, matching _do_export_job_start and
+            # services/job_worker.py. See the comment there.
             write_bulk_excel(reports, TEMPLATE_PATH, out_path,
                              per_trip_manual=per_trip_manual,
-                             naming_field=naming)
+                             naming_field="truck")
             size = out_path.stat().st_size if out_path.exists() else None
             reports_repo.update_manual(report_id, per_trip_manual,
                                        filesize_bytes=size)

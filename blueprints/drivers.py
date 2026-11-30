@@ -855,17 +855,21 @@ def trips_list():
                 if require_assignment and not _trip_in_windows(
                         start, windows, end):
                     continue
-                # The trip may already carry a driver from the global
-                # annotation above. Only fall back to this driver if
-                # nothing was attributed — otherwise we would overwrite
-                # the actually-resolved driver with the search target.
+
+                # The global annotation in trips_by_truck already
+                # stamped the resolved driver onto every trip. Keep a
+                # trip in this driver's group only if it really belongs
+                # to them — otherwise another driver's trips leak in.
                 existing_id = trip.get("driver_id")
+                if existing_id and existing_id != r["id"]:
+                    continue
                 if not existing_id:
                     trip = {
                         **trip,
                         "driver_id":   r["id"],
                         "driver_name": r["full_name"],
                     }
+
                 driver_trips.append({
                     **trip,
                     "truck": truck_id,
@@ -876,14 +880,21 @@ def trips_list():
                 f"No trips for {r['full_name']} in that window.")
             continue
         driver_trips.sort(key=lambda x: x["start"])
+
+        # A driver can span several trucks. Use the driver id as the
+        # stable group key for select-all / clear-all, and leave the
+        # display field as the driver's name (not "N trucks", which
+        # used to render where the template expects a truck id).
+        unique_imeis = sorted({t["imei"] for t in driver_trips if t["imei"]})
+        group_imei = unique_imeis[0] if len(unique_imeis) == 1 else ""
+
         groups.append({
             "driver_id":   r["id"],
             "driver_name": r["full_name"],
-            "truck":       _truck_summary(driver_trips),
-            "imei":        (driver_trips[0]["imei"]
-                            if driver_trips and
-                               len({t["imei"] for t in driver_trips}) == 1
-                            else ""),
+            "truck":       r["full_name"],   # what the header shows in driver mode
+            "truck_summary": _truck_summary(driver_trips),  # "N trucks" for the subtitle
+            "imei":        group_imei,
+            "group_key":   r["id"],          # ← stable select-all key
             "trips":       driver_trips,
         })
         total += len(driver_trips)
