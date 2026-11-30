@@ -174,11 +174,9 @@
 
     {% if rest_until %}
       <div class="rest-box">
-        <span class="icon">⏳</span>
         <span>
           Driver is resting until
-          <strong>{{ rest_until.strftime('%Y-%m-%d %H:%M UTC') }}</strong>
-          ({{ '%.2f'|format(rest_period_hours) }}h rest period after release).
+          <strong>{{ rest_until.strftime('%Y-%m-%d %H:%M') }}</strong>
         </span>
       </div>
     {% endif %}
@@ -212,7 +210,7 @@
       {% if can_override_rest and rest_until %}
         <label class="override-box" style="display:flex;">
           <input type="checkbox" name="override_rest" id="override-rest">
-          <span>Override the rest-period guard for this assignment (admin / override-role)</span>
+          <span>Override the rest-period guard for this assignment</span>
         </label>
       {% endif %}
 

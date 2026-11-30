@@ -7,7 +7,6 @@
   <div class="card">
     <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 1rem;">
       <h2 style="font-size: 1.1rem; margin: 0;">Reports</h2>
-      <a href="{{ url_for('index') }}" style="font-size: 0.9rem;">+ New report</a>
     </div>
 
     <div class="filter-bar">
@@ -91,17 +90,21 @@
       No reports match these filters.
     </p>
 
-    <div class="pagination">
-      <button type="button" id="prev-page">← Prev</button>
-      <span id="page-info">Page 1 of 1</span>
-      <button type="button" id="next-page">Next →</button>
-      <select id="page-size">
+        <div style="width: fit-content; margin-left: auto; margin-top: 1rem;
+                display: flex; align-items: center; gap: 0.5rem;">
+      <button type="button" id="prev-page"
+              style="padding: 0.4rem 0.8rem; font-size: 0.7rem;">← Prev</button>
+      <span id="page-info"
+            style="color: #666; white-space: nowrap; padding: 0 0.25rem; font-size: 0.7rem;">Page 1 of 1</span>
+      <button type="button" id="next-page"
+              style="padding: 0.4rem 0.8rem; font-size: 0.7rem;">Next →</button>
+      <select id="page-size"
+              style="padding: 0.3rem 0.4rem; font-size: 0.85rem;">
         <option value="25">25 / page</option>
         <option value="50">50 / page</option>
         <option value="100">100 / page</option>
       </select>
     </div>
-  </div>
 
 {% endblock %}
 
