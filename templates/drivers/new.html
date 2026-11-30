@@ -5,6 +5,17 @@
 {% block content %}
 <div class="card" style="max-width:640px;">
   <h2 style="font-size:1.1rem; margin:0 0 1rem;">Register a driver</h2>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      {% for category, msg in messages %}
+        <div class="flash {{ category }}" style="margin-bottom:0.75rem;">
+          {{ msg }}
+        </div>
+      {% endfor %}
+    {% endif %}
+  {% endwith %}
+
   <form method="post" action="{{ url_for('drivers.new_driver') }}">
     <div class="field">
       <label for="full_name">Full name</label>
@@ -32,23 +43,16 @@
       <input type="text" id="phone" name="phone"
              value="{{ form.get('phone', '') }}">
     </div>
+
     <div class="field">
-      <label for="license_number">License number</label>
-      <input type="text" id="license_number" name="license_number"
-             value="{{ form.get('license_number', '') }}">
-    </div>
-    <div class="field">
-      <label for="license_expiry">License expiry</label>
-      <input type="date" id="license_expiry" name="license_expiry"
-             value="{{ form.get('license_expiry', '') }}">
-    </div>
-    <div class="field">
+      <input type="hidden" name="active" value="off">
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer;">
         <input type="checkbox" name="active" value="on"
-               {% if form.get('active', 'on') != 'off' %}checked{% endif %}>
+               {% if (form and form.get('active') == 'on') or not form %}checked{% endif %}>
         Active
       </label>
     </div>
+
     <div class="field">
       <label for="notes">Notes</label>
       <textarea id="notes" name="notes" rows="3">{{ form.get('notes', '') }}</textarea>

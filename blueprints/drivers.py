@@ -130,7 +130,11 @@ def _require_assign():
 
 
 def _caller_id() -> str | None:
-    return session.get("user_id")
+    uid = session.get("user_id")
+    if not isinstance(uid, str):
+        return None
+    uid = uid.strip()
+    return uid or None
 
 
 def _svc_client():
@@ -249,15 +253,23 @@ def new_driver():
                 full_name=(request.form.get("full_name") or "").strip(),
                 staff_id=(request.form.get("staff_id") or "").strip() or None,
                 phone=(request.form.get("phone") or "").strip() or None,
-                license_number=(request.form.get("license_number") or "").strip() or None,
-                license_expiry=(request.form.get("license_expiry") or "").strip() or None,
-                active=request.form.get("active") != "off",
+
+                active=("on" in request.form.getlist("active")),
                 notes=(request.form.get("notes") or "").strip() or None,
                 driver_role=(request.form.get("driver_role") or "driver").strip(),
                 created_by=_caller_id(),
             )
         except drivers_svc.DriverError as exc:
             flash(str(exc), "error")
+            return render_template(
+                "drivers/new.html",
+                form=request.form,
+                role_choices=_role_choices(),
+            )
+        except Exception as exc:
+            log.exception("new_driver: unexpected failure")
+            flash(f"Could not create driver: {type(exc).__name__}: {exc}",
+                  "error")
             return render_template(
                 "drivers/new.html",
                 form=request.form,
@@ -299,14 +311,22 @@ def edit_driver(driver_id):
                 full_name=(request.form.get("full_name") or "").strip(),
                 staff_id=(request.form.get("staff_id") or "").strip() or None,
                 phone=(request.form.get("phone") or "").strip() or None,
-                license_number=(request.form.get("license_number") or "").strip() or None,
-                license_expiry=(request.form.get("license_expiry") or "").strip() or None,
-                active=request.form.get("active") != "off",
+                active = "on" in request.form.getlist("active"),
                 notes=(request.form.get("notes") or "").strip() or None,
                 driver_role=(request.form.get("driver_role") or "driver").strip(),
             )
         except drivers_svc.DriverError as exc:
             flash(str(exc), "error")
+            return render_template(
+                "drivers/edit.html",
+                driver=driver,
+                form=request.form,
+                role_choices=_role_choices(),
+            )
+        except Exception as exc:
+            log.exception("edit_driver: unexpected failure")
+            flash(f"Could not update driver: {type(exc).__name__}: {exc}",
+                  "error")
             return render_template(
                 "drivers/edit.html",
                 driver=driver,
@@ -491,7 +511,9 @@ def assign(driver_id):
 def release(assignment_id):
     _require_assign()
     try:
-        a = drivers_svc.release_assignment(assignment_id, reason="manual")
+        a = drivers_svc.release_assignment(
+            assignment_id, reason="manual", released_by=_caller_id(),
+        )
     except drivers_svc.DriverError as exc:
         flash(str(exc), "error")
         return redirect(url_for("drivers.index"))

@@ -320,8 +320,6 @@ def _row_to_driver(row: dict) -> dict:
         "full_name":      row.get("full_name") or "",
         "staff_id":       row.get("staff_id") or row.get("employee_id") or "",
         "phone":          row.get("phone") or "",
-        "license_number": row.get("license_number") or "",
-        "license_expiry": row.get("license_expiry"),
         "active":         bool(row.get("active", True)),
         "notes":          row.get("notes") or "",
         "driver_role":    role,
@@ -335,16 +333,22 @@ def _row_to_driver(row: dict) -> dict:
 def _row_to_assignment(row: dict) -> dict:
     """Normalise an assignment row.
 
-    `creator` is the nested select of profiles on created_by — a dict
-    with email/full_name when present, or None. We surface it as
-    `assigned_by_email` / `assigned_by_name` so templates don't have
-    to reach into nested dicts.
+    `creator` / `releaser` are nested selects of profiles on created_by
+    and released_by — a dict with email/full_name when present, or
+    None. We surface them as flat `*_by_email` / `*_by_name` keys so
+    templates don't have to reach into nested dicts.
     """
     creator = row.get("creator") or {}
     if isinstance(creator, list):
         creator = creator[0] if creator else {}
     if not isinstance(creator, dict):
         creator = {}
+
+    releaser = row.get("releaser") or {}
+    if isinstance(releaser, list):
+        releaser = releaser[0] if releaser else {}
+    if not isinstance(releaser, dict):
+        releaser = {}
 
     return {
         "id":                  row.get("id"),
@@ -354,6 +358,9 @@ def _row_to_assignment(row: dict) -> dict:
         "assigned_at":         _parse_dt(row.get("assigned_at")),
         "released_at":         _parse_dt(row.get("released_at")),
         "released_reason":     row.get("released_reason") or "",
+        "released_by":         row.get("released_by"),
+        "released_by_email":   releaser.get("email") or "",
+        "released_by_name":    releaser.get("full_name") or "",
         "notes":               row.get("notes") or "",
         "created_by":          row.get("created_by"),
         "assigned_by_email":   creator.get("email") or "",
@@ -475,8 +482,6 @@ def find_driver_by_name(full_name: str) -> dict | None:
 
 def create_driver(*, full_name: str, staff_id: str | None = None,
                   phone: str | None = None,
-                  license_number: str | None = None,
-                  license_expiry: str | None = None,
                   active: bool = True, notes: str | None = None,
                   driver_role: str = "driver",
                   created_by: str | None = None) -> dict:
@@ -491,17 +496,21 @@ def create_driver(*, full_name: str, staff_id: str | None = None,
         "full_name":      name,
         "staff_id":       sid,
         "phone":          _blank(phone),
-        "license_number": _blank(license_number),
-        "license_expiry": _blank(license_expiry),
         "active":         bool(active),
         "notes":          _blank(notes),
         "driver_role":    _normalise_role(driver_role),
-        "created_by":     created_by,
     }
+    # created_by has an FK to profiles/auth.users. Only write it when
+    # we actually have a non-empty string, otherwise omit the column
+    # so the insert isn't blocked by a NULL/"" FK violation.
+    actor = _blank(created_by)
+    if actor:
+        payload["created_by"] = actor
+
     try:
         resp = _client().table("drivers").insert(payload).execute()
     except Exception as exc:
-        log.exception("create_driver failed")
+        log.exception("create_driver failed payload=%s", payload)
         raise DriverError(f"{type(exc).__name__}: {exc}") from exc
     rows = resp.data or []
     if not rows:
@@ -513,8 +522,8 @@ def update_driver(driver_id: str, **fields) -> dict:
     if not driver_id:
         raise DriverError("Missing driver id.")
 
-    allowed = {"full_name", "staff_id", "phone", "license_number",
-               "license_expiry", "active", "notes", "driver_role"}
+    allowed = {"full_name", "staff_id", "phone", "active", "notes",
+               "driver_role"}
     payload = {}
     for k, v in fields.items():
         if k not in allowed:
@@ -579,8 +588,9 @@ def soft_delete_driver(driver_id: str) -> None:
 
 _ASSIGNMENT_SELECT = (
     "id,driver_id,imei,truck_id,assigned_at,released_at,"
-    "released_reason,notes,created_by,"
-    "creator:created_by(email,full_name)"
+    "released_reason,released_by,notes,created_by,"
+    "creator:created_by(email,full_name),"
+    "releaser:released_by(email,full_name)"
 )
 
 
@@ -957,16 +967,24 @@ def assign_driver(driver_id, truck_id, notes, created_by,
 
 def release_assignment(assignment_id: str,
                        released_at: datetime | None = None,
-                       reason: str = "manual") -> dict:
+                       reason: str = "manual",
+                       released_by: str | None = None) -> dict:
     if not assignment_id:
         raise DriverError("Missing assignment id.")
     when = _utc(released_at) or datetime.now(timezone.utc)
+    update_payload = {
+        "released_at": when.isoformat(),
+        "released_reason": reason,
+    }
+    # Only write released_by when we actually have a non-empty string.
+    # Same FK trap as created_by: omit the column rather than send
+    # NULL/"" to the profiles/auth.users FK.
+    actor = _blank(released_by)
+    if actor:
+        update_payload["released_by"] = actor
     try:
         resp = (_client().table("truck_assignments")
-                .update({
-                    "released_at": when.isoformat(),
-                    "released_reason": reason,
-                })
+                .update(update_payload)
                 .eq("id", assignment_id)
                 .is_("released_at", "null")
                 .select(_ASSIGNMENT_SELECT)

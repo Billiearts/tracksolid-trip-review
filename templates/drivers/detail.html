@@ -129,9 +129,6 @@
       <tr><th>Role</th>
           <td>{{ driver.driver_role_label }}</td></tr>
       <tr><th>Phone</th><td>{{ driver.phone or '—' }}</td></tr>
-      <tr><th>License</th><td>{{ driver.license_number or '—' }}
-        {% if driver.license_expiry %}<span class="muted">(expires {{ driver.license_expiry }})</span>{% endif %}
-      </td></tr>
       <tr><th>Status</th><td>
         {% if driver.deleted_at %}
           <span class="status status-failed">Deleted</span>
@@ -242,6 +239,7 @@
             <th>Assigned</th>
             <th>Released</th>
             <th>Reason</th>
+            <th>Released by</th>
             <th>Assigned by</th>
             <th>Notes</th>
           </tr>
@@ -263,6 +261,21 @@
                   <span class="muted">auto (trip ended)</span>
                 {% elif a.released_reason == 'manual' %}
                   <span class="muted">manual</span>
+                {% else %}
+                  <span class="muted">—</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if a.released_at %}
+                  {% if a.released_by_name %}
+                    {{ a.released_by_name }}
+                  {% elif a.released_by_email %}
+                    {{ a.released_by_email }}
+                  {% elif a.released_reason == 'trip_ended' %}
+                    <span class="muted">system (auto)</span>
+                  {% else %}
+                    <span class="muted">—</span>
+                  {% endif %}
                 {% else %}
                   <span class="muted">—</span>
                 {% endif %}

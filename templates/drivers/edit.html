@@ -32,22 +32,13 @@
              value="{{ form.get('phone', driver.phone) }}">
     </div>
     <div class="field">
-      <label for="license_number">License number</label>
-      <input type="text" id="license_number" name="license_number"
-             value="{{ form.get('license_number', driver.license_number) }}">
-    </div>
-    <div class="field">
-      <label for="license_expiry">License expiry</label>
-      <input type="date" id="license_expiry" name="license_expiry"
-             value="{{ form.get('license_expiry', driver.license_expiry or '') }}">
-    </div>
-    <div class="field">
-      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer;">
-        <input type="checkbox" name="active" value="on"
-               {% if form and form.get('active') == 'off' %}{% elif not form and not driver.active %}{% else %}checked{% endif %}>
-        Active
-      </label>
-    </div>
+  <input type="hidden" name="active" value="off">
+  <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer;">
+    <input type="checkbox" name="active" value="on"
+           {% if (form and form.get('active') == 'on') or (not form and driver.active) %}checked{% endif %}>
+    Active
+  </label>
+</div>
     <div class="field">
       <label for="notes">Notes</label>
       <textarea id="notes" name="notes" rows="3">{{ form.get('notes', driver.notes) }}</textarea>
