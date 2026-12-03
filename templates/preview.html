@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 
+{% block body_class %}{% if not loading and computed.history %}wide{% endif %}{% endblock %}
+
 {% block content %}
 
   {% if loading %}
@@ -100,8 +102,7 @@
               {{ c.truck_id }}{% if view_mode %} <span class="meta-note">(saved report)</span>{% endif %}
             </h2>
             <p style="color: #666; font-size: 0.9rem; margin: 0;">
-              IMEI {{ c.imei }}
-              {% if display_driver_name %} · Driver: <strong>{{ display_driver_name }}</strong>{% endif %} ·
+              {% if display_driver_name %} Driver: <strong>{{ display_driver_name }}</strong>{% endif %} ·
               {% if c.trip_start %}{{ c.trip_start.strftime('%Y-%m-%d %H:%M') }}{% endif %}
               →
               {% if c.trip_end %}{{ c.trip_end.strftime('%Y-%m-%d %H:%M') }}{% endif %}
@@ -146,6 +147,471 @@
       </div>
     {% endif %}
 
+    <div class="card">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="summary" role="tab">Summary</button>
+        <button type="button" class="tab" data-tab="trips" role="tab">
+          Trip
+        </button>
+        <button type="button" class="tab" data-tab="stops" role="tab">
+          Stops &amp; Rests ({{ cur.count }} / {{ cur.rest_break_count or 0 }})
+        </button>
+        <button type="button" class="tab" data-tab="events" role="tab">
+          Events ({{ ev.events | length }})
+        </button>
+      </div>
+
+      <div class="tab-panel" data-panel="summary">
+                {% if h %}
+          <div class="summary-section" style="margin-bottom: 1rem;">
+            <h3 style="margin: 0;">
+              Previous 3 months
+              <span class="meta-note">
+                {{ h.trip_count }} trips
+                &middot;
+                {{ h.window_begin.strftime('%Y-%m-%d') }} →
+                {{ h.window_end.strftime('%Y-%m-%d') }}
+              </span>
+            </h3>
+          </div>
+        {% endif %}
+
+        <div class="summary-grid">
+
+          {# ---------- Row 1: Yard Operations ---------- #}
+          <div class="summary-col {% if not h %}summary-col-wide{% endif %}">
+            <div class="summary-section">
+              <h3>
+                Yard Operations (Before Trip)
+                {% if y and y.visit %}
+                  <span class="meta-note">
+                    {{ y.visit.start.strftime('%Y-%m-%d %H:%M') }} →
+                    {{ y.visit.end.strftime('%Y-%m-%d %H:%M') }}
+                  </span>
+                {% endif %}
+              </h3>
+
+              {% if y and y.visit %}
+                <table class="preview-table">
+                  <thead>
+                    <tr>
+                      <th>Station</th>
+                      <th>Duration</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>Total Yard Time</strong></td>
+                      <td><strong>{{ y.total_seconds | fmt_duration }}</strong></td>
+                    </tr>
+                    {% for key, label in [
+                      ('maintenance', 'Time at Maintenance'),
+                      ('waybill',     'Time for Waybill'),
+                      ('fueling',     'Time for Fueling'),
+                      ('loading',     'Time for Loading'),
+                      ('weighing',    'Time for Weighing'),
+                      ('waiting',     'Time at Waiting (Dispatch)'),
+                    ] %}
+                      {% set op = y.operations[key] %}
+                      <tr>
+                        <td>{{ label }}</td>
+                        <td>{{ op.total_seconds | fmt_duration }}</td>
+                      </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              {% else %}
+                <p class="muted">No yard visit found before this trip.</p>
+              {% endif %}
+            </div>
+          </div>
+
+          {% if h %}
+            <div class="summary-col">
+              {% if h.yard %}
+                <div class="summary-section">
+                  <h3>
+                    Yard Operations
+                    <span class="summary-col-head">3-month avg</span>
+                  </h3>
+                  <table class="preview-table">
+                    <thead>
+                      <tr>
+                        <th>Station</th>
+                        <th>Average</th>
+                        <th>Longest</th>
+                        <th>Shortest</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><strong>Total Yard Time</strong></td>
+                        <td>{{ h.yard.avg_total_seconds | fmt_duration }}</td>
+                        <td>{{ h.yard.max_total_seconds | fmt_duration }}</td>
+                        <td>{{ h.yard.min_total_seconds | fmt_duration }}</td>
+                      </tr>
+                      {% for key, label in [
+                        ('maintenance', 'Maintenance'),
+                        ('waybill',     'Waybill'),
+                        ('fueling',     'Fueling'),
+                        ('loading',     'Loading'),
+                        ('weighing',    'Weighing'),
+                        ('waiting',     'Waiting (Dispatch)'),
+                      ] %}
+                        {% set op = h.yard.operations[key] %}
+                        <tr>
+                          <td>{{ label }}</td>
+                          <td>{{ op.avg_seconds | fmt_duration }}</td>
+                          <td>{{ op.max_seconds | fmt_duration }}</td>
+                          <td>{{ op.min_seconds | fmt_duration }}</td>
+                        </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              {% else %}
+                <div class="summary-section summary-empty">
+                  <h3>Yard Operations <span class="summary-col-head">3-month avg</span></h3>
+                  <p class="muted">No yard history in the last 3 months.</p>
+                </div>
+              {% endif %}
+            </div>
+          {% endif %}
+
+          {# ---------- Row 2: Rest and Breaks ---------- #}
+          <div class="summary-col {% if not h %}summary-col-wide{% endif %}">
+            <div class="summary-section">
+              <h3>Rest and Breaks</h3>
+              <table class="preview-table">
+                <thead>
+                  <tr><th>Metric</th><th>Value</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Duration of mandatory rest break (&ge; 2 hrs)</td>
+                    <td>{{ cur.rest_break_seconds | fmt_duration }}</td>
+                  </tr>
+                  <tr>
+                    <td>Number of mandatory rest breaks</td>
+                    <td>{{ cur.rest_break_count or 0 }}</td>
+                  </tr>
+                  <tr>
+                    <td>Longest rest break</td>
+                    <td>{{ cur.rest_break_longest_s | fmt_duration }}</td>
+                  </tr>
+                  <tr>
+                    <td>Number of stops exceeding 5 mins</td>
+                    <td>{{ cur.count }}</td>
+                  </tr>
+                  <tr>
+                    <td>Duration of stops exceeding 5 mins</td>
+                    <td>{{ cur.total_seconds | fmt_duration }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {% if h %}
+            <div class="summary-col">
+              <div class="summary-section">
+                <h3>
+                  Rest and Breaks
+                  <span class="summary-col-head">3-month avg</span>
+                </h3>
+                <table class="preview-table">
+                  <thead>
+                    <tr>
+                      <th>Metric</th>
+                      <th>Average per trip</th>
+                      <th>Longest</th>
+                      <th>Shortest</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Duration of mandatory rest break</td>
+                      <td>{{ h.rests.avg_seconds | fmt_duration }}</td>
+                      <td>{{ h.rests.max_seconds | fmt_duration }}</td>
+                      <td>{{ h.rests.min_seconds | fmt_duration }}</td>
+                    </tr>
+                    <tr>
+                      <td>Number of stops exceeding 5 mins</td>
+                      <td>{{ h.stops.avg_count | round(1) }}</td>
+                      <td>{{ h.stops.max_count }}</td>
+                      <td>{{ h.stops.min_count }}</td>
+                    </tr>
+                    <tr>
+                      <td>Duration of stops exceeding 5 mins</td>
+                      <td>{{ h.stops.avg_seconds | fmt_duration }}</td>
+                      <td>{{ h.stops.max_seconds | fmt_duration }}</td>
+                      <td>{{ h.stops.min_seconds | fmt_duration }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          {% endif %}
+
+          {# ---------- Row 3: Driver Behaviour ---------- #}
+          <div class="summary-col {% if not h %}summary-col-wide{% endif %}">
+            <div class="summary-section">
+              <h3>Driver Behaviour</h3>
+              <table class="preview-table">
+                <thead>
+                  <tr><th>Event</th><th>Count</th><th>Max speed (kph)</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Hard braking</td>
+                    <td>{{ ev_count('hard_braking') }}</td>
+                    <td>{{ ev_max_speed('hard_braking') }}</td>
+                  </tr>
+                  <tr>
+                    <td>Hard acceleration</td>
+                    <td>{{ ev_count('hard_acceleration') }}</td>
+                    <td>{{ ev_max_speed('hard_acceleration') }}</td>
+                  </tr>
+                  <tr>
+                    <td>Hard cornering</td>
+                    <td>{{ ev_count('hard_cornering') }}</td>
+                    <td>{{ ev_max_speed('hard_cornering') }}</td>
+                  </tr>
+                  <tr>
+                    <td>Speeding &lt;10 kph over</td>
+                    <td>{{ ev_count('speeding_10') }}</td>
+                    <td>{{ ev_max_speed('speeding_10') }}</td>
+                  </tr>
+                  <tr>
+                    <td>Speeding &lt;20 kph over</td>
+                    <td>{{ ev_count('speeding_20') }}</td>
+                    <td>{{ ev_max_speed('speeding_20') }}</td>
+                  </tr>
+                  <tr>
+                    <td>Speeding &gt;20 kph over</td>
+                    <td>{{ ev_count('speeding_over_20') }}</td>
+                    <td>{{ ev_max_speed('speeding_over_20') }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {% if h %}
+            <div class="summary-col">
+              <div class="summary-section">
+                <h3>
+                  Driver Behaviour
+                  <span class="summary-col-head">3-month avg</span>
+                </h3>
+                <table class="preview-table">
+                  <thead>
+                    <tr>
+                      <th>Event</th>
+                      <th>Total events</th>
+                      <th>Max speed (kph)</th>
+                      <th>Avg max (kph)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Hard braking</td>
+                      <td>{{ hist_behav('hard_braking', 'total_events') }}</td>
+                      <td>{{ hist_behav('hard_braking', 'max_speed') }}</td>
+                      <td>{{ hist_behav('hard_braking', 'avg_max_speed') }}</td>
+                    </tr>
+                    <tr>
+                      <td>Hard acceleration</td>
+                      <td>{{ hist_behav('hard_acceleration', 'total_events') }}</td>
+                      <td>{{ hist_behav('hard_acceleration', 'max_speed') }}</td>
+                      <td>{{ hist_behav('hard_acceleration', 'avg_max_speed') }}</td>
+                    </tr>
+                    <tr>
+                      <td>Hard cornering</td>
+                      <td>{{ hist_behav('hard_cornering', 'total_events') }}</td>
+                      <td>{{ hist_behav('hard_cornering', 'max_speed') }}</td>
+                      <td>{{ hist_behav('hard_cornering', 'avg_max_speed') }}</td>
+                    </tr>
+                    <tr>
+                      <td>Speeding &lt;10 kph over</td>
+                      <td>{{ hist_behav('speeding_10', 'total_events') }}</td>
+                      <td>{{ hist_behav('speeding_10', 'max_speed') }}</td>
+                      <td>{{ hist_behav('speeding_10', 'avg_max_speed') }}</td>
+                    </tr>
+                    <tr>
+                      <td>Speeding &lt;20 kph over</td>
+                      <td>{{ hist_behav('speeding_20', 'total_events') }}</td>
+                      <td>{{ hist_behav('speeding_20', 'max_speed') }}</td>
+                      <td>{{ hist_behav('speeding_20', 'avg_max_speed') }}</td>
+                    </tr>
+                    <tr>
+                      <td>Speeding &gt;20 kph over</td>
+                      <td>{{ hist_behav('speeding_over_20', 'total_events') }}</td>
+                      <td>{{ hist_behav('speeding_over_20', 'max_speed') }}</td>
+                      <td>{{ hist_behav('speeding_over_20', 'avg_max_speed') }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          {% endif %}
+
+        </div>
+      </div>
+
+      <div class="tab-panel" data-panel="trips" hidden>
+        {% if c.trips %}
+          <table class="preview-table">
+            <thead>
+              <tr><th>#</th><th>Start</th><th>End</th><th>Duration</th></tr>
+            </thead>
+            <tbody>
+              {% for t in c.trips %}
+                <tr>
+                  <td>{{ loop.index }}</td>
+                  <td style="text-align: left;">{{ t.start.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                  <td style="text-align: left;">{{ t.end.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                  <td>{{ t.duration_s | fmt_duration }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <p class="muted">No trips detected in this window.</p>
+        {% endif %}
+      </div>
+            <div class="tab-panel" data-panel="stops" hidden>
+        <h3>Mandatory Rest Breaks &ge; 2 hrs ({{ cur.rest_break_count or 0 }})</h3>
+        {% if cur.rest_intervals %}
+          <div class="table-scroll">
+            <table class="preview-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Start</th>
+                  <th>End</th>
+                  <th>Duration</th>
+                  <th>Address</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for r in cur.rest_intervals %}
+                  <tr>
+                    <td>{{ loop.index }}</td>
+                    <td style="text-align: left;">{{ r.start.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                    <td style="text-align: left;">{{ r.end.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                    <td>{{ r.seconds | fmt_duration }}</td>
+                    <td style="text-align: left; font-size: 0.82rem; color: #666;">{{ r.address or '' }}</td>
+                    <td style="text-align: right;">
+                      {% if r.lat is not none and r.lng is not none %}
+                        <button type="button" class="event-map-btn"
+                                data-lat="{{ r.lat }}" data-lng="{{ r.lng }}"
+                                data-label="Rest break"
+                                data-time="{{ r.start.strftime('%Y-%m-%d %H:%M:%S') }}"
+                                data-kind="rest">
+                          Map
+                        </button>
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="muted">No rest breaks ≥ 2 hrs in this trip.</p>
+        {% endif %}
+
+        <h3 style="margin-top: 1.5rem;">All Stops &ge; 5 min ({{ cur.count }})</h3>
+        {% if cur.intervals %}
+          <div class="table-scroll">
+            <table class="preview-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Start</th>
+                  <th>End</th>
+                  <th>Duration</th>
+                  <th>Address</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for s in cur.intervals %}
+                  <tr>
+                    <td>{{ loop.index }}</td>
+                    <td style="text-align: left;">{{ s.start.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                    <td style="text-align: left;">{{ s.end.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                    <td>{{ s.seconds | fmt_duration }}</td>
+                    <td style="text-align: left; font-size: 0.82rem; color: #666;">{{ s.address or '' }}</td>
+                    <td style="text-align: right;">
+                      {% if s.lat is not none and s.lng is not none %}
+                        <button type="button" class="event-map-btn"
+                                data-lat="{{ s.lat }}" data-lng="{{ s.lng }}"
+                                data-label="Stop"
+                                data-time="{{ s.start.strftime('%Y-%m-%d %H:%M:%S') }}"
+                                data-kind="stop">
+                          Map
+                        </button>
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="muted">No stops detected.</p>
+        {% endif %}
+      </div>
+
+      <div class="tab-panel" data-panel="events" hidden>
+        {% if ev.events %}
+          <table class="preview-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Time</th>
+                <th>Type</th>
+                <th>Speed (kph)</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for e in ev.events %}
+                <tr>
+                  <td>{{ loop.index }}</td>
+                  <td style="text-align: left;">{{ e.time }}</td>
+                  <td style="text-align: left;">{{ e.type }}</td>
+                  <td>{{ '%.1f' | format(e.speed) }}</td>
+                  <td style="text-align: right;">
+                    {% if e.lat is not none and e.lng is not none %}
+                      <button type="button" class="event-map-btn"
+                              data-lat="{{ e.lat }}" data-lng="{{ e.lng }}"
+                              data-label="{{ e.type }}"
+                              data-time="{{ e.time }}"
+                              data-kind="{{ e.kind }}">
+                        Map
+                      </button>
+                    {% else %}
+                      <span class="muted" style="font-size:0.75rem;" title="No coordinates in this alarm">no fix</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <p class="muted">No events recorded in this window.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    {# ==================================================================
+       Optional report details — now BELOW the tabs so the user sees all
+       the computed data first, then fills in the manual/signature fields.
+       ================================================================== #}
     {% if view_mode %}
       <div class="card">
         <details open>
@@ -172,7 +638,7 @@
               {% if driver_locked %}
                 {# Non-admin: read-only, always shows the resolved name. #}
                 <input type="text" id="meta_driver_id_display"
-                       value="{{ m.driver_name or display_driver_name or '—' }}"
+                       value="{{ display_driver_name or '—' }}"
                        readonly
                        style="background:#f5f7fa; color:#555; cursor:not-allowed;">
                 <p class="muted" style="font-size:0.78rem; margin:0.25rem 0 0;">
@@ -181,11 +647,13 @@
                 </p>
               {% else %}
                 {# Admin: pick from the driver list, not free text. #}
-                <select name="meta_driver_id" class="form-control">
+                <select name="meta_driver_id" id="meta_driver_id">
                   <option value="">({{ display_driver_name or 'Unknown' }})</option>
                   {% for d in driver_choices %}
-                    <option value="{{ d.driver_id }}"
-                            {% if (display_driver_id and d.driver_id == display_driver_id) or d.selected %}selected{% endif %}>
+                    {# Ensure we use d.id if d.driver_id doesn't exist to prevent empty values #}
+                    {% set val = d.driver_id or d.id %}
+                    <option value="{{ val }}"
+                            {% if val == display_driver_id %}selected{% endif %}>
                       {{ d.full_name }}
                     </option>
                   {% endfor %}
@@ -335,8 +803,9 @@
                 <select id="meta_driver_id_export" name="meta_driver_id">
                   <option value=""> {{ display_driver_name or 'Unknown' }}</option>
                   {% for d in driver_choices %}
-                    <option value="{{ d.driver_id }}"
-                            {% if (display_driver_id and d.driver_id == display_driver_id) or d.selected %}selected{% endif %}>
+                    {% set val = d.driver_id or d.id %}
+                    <option value="{{ val }}"
+                            {% if val == display_driver_id or d.selected %}selected{% endif %}>
                       {{ d.full_name }}{% if d.staff_id %} ({{ d.staff_id }}){% endif %}
                     </option>
                   {% endfor %}
@@ -414,429 +883,6 @@
       </div>
     {% endif %}
 
-    <div class="card">
-      <div class="tabs" role="tablist">
-        <button type="button" class="tab active" data-tab="summary" role="tab">Summary</button>
-        <button type="button" class="tab" data-tab="trips" role="tab">
-          Trips ({{ c.trips | length }})
-        </button>
-        <button type="button" class="tab" data-tab="stops" role="tab">
-          Stops &amp; Rests ({{ cur.count }} / {{ cur.rest_break_count or 0 }})
-        </button>
-        <button type="button" class="tab" data-tab="events" role="tab">
-          Events ({{ ev.events | length }})
-        </button>
-      </div>
-
-      <div class="tab-panel" data-panel="summary">
-
-        <div class="summary-section">
-          <h3>
-            Yard Operations (Before Trip)
-            {% if y and y.visit %}
-              <span class="meta-note">
-                {{ y.visit.start.strftime('%Y-%m-%d %H:%M') }} →
-                {{ y.visit.end.strftime('%Y-%m-%d %H:%M') }}
-              </span>
-            {% endif %}
-          </h3>
-
-          {% if y and y.visit %}
-            <table class="preview-table">
-              <thead>
-                <tr>
-                  <th>Station</th>
-                  <th>Duration</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>Total Yard Time</strong></td>
-                  <td><strong>{{ y.total_seconds | fmt_duration }}</strong></td>
-                </tr>
-                {% for key, label in [
-                  ('maintenance', 'Time at Maintenance'),
-                  ('waybill',     'Time for Waybill'),
-                  ('fueling',     'Time for Fueling'),
-                  ('loading',     'Time for Loading'),
-                  ('weighing',    'Time for Weighing'),
-                  ('waiting',     'Time at Waiting (Dispatch)'),
-                ] %}
-                  {% set op = y.operations[key] %}
-                  <tr>
-                    <td>{{ label }}</td>
-                    <td>{{ op.total_seconds | fmt_duration }}</td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          {% else %}
-            <p class="muted">No yard visit found before this trip.</p>
-          {% endif %}
-        </div>
-
-        <div class="summary-section">
-          <h3>Rest and Breaks</h3>
-          <table class="preview-table">
-            <thead>
-              <tr><th>Metric</th><th>Value</th></tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Duration of mandatory rest break (&ge; 2 hrs)</td>
-                <td>{{ cur.rest_break_seconds | fmt_duration }}</td>
-              </tr>
-              <tr>
-                <td>Number of mandatory rest breaks</td>
-                <td>{{ cur.rest_break_count or 0 }}</td>
-              </tr>
-              <tr>
-                <td>Longest rest break</td>
-                <td>{{ cur.rest_break_longest_s | fmt_duration }}</td>
-              </tr>
-              <tr>
-                <td>Number of stops exceeding 5 mins</td>
-                <td>{{ cur.count }}</td>
-              </tr>
-              <tr>
-                <td>Duration of stops exceeding 5 mins</td>
-                <td>{{ cur.total_seconds | fmt_duration }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="summary-section">
-          <h3>Driver Behaviour</h3>
-          <table class="preview-table">
-            <thead>
-              <tr><th>Event</th><th>Count</th><th>Max speed (kph)</th></tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Hard braking</td>
-                <td>{{ ev_count('hard_braking') }}</td>
-                <td>{{ ev_max_speed('hard_braking') }}</td>
-              </tr>
-              <tr>
-                <td>Hard acceleration</td>
-                <td>{{ ev_count('hard_acceleration') }}</td>
-                <td>{{ ev_max_speed('hard_acceleration') }}</td>
-              </tr>
-              <tr>
-                <td>Hard cornering</td>
-                <td>{{ ev_count('hard_cornering') }}</td>
-                <td>{{ ev_max_speed('hard_cornering') }}</td>
-              </tr>
-              <tr>
-                <td>Speeding &lt;10 kph over</td>
-                <td>{{ ev_count('speeding_10') }}</td>
-                <td>{{ ev_max_speed('speeding_10') }}</td>
-              </tr>
-              <tr>
-                <td>Speeding &lt;20 kph over</td>
-                <td>{{ ev_count('speeding_20') }}</td>
-                <td>{{ ev_max_speed('speeding_20') }}</td>
-              </tr>
-              <tr>
-                <td>Speeding &gt;20 kph over</td>
-                <td>{{ ev_count('speeding_over_20') }}</td>
-                <td>{{ ev_max_speed('speeding_over_20') }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {% if h %}
-          <div class="summary-section">
-            <h3>
-              Previous 3 months
-              <span class="meta-note">
-                {{ h.trip_count }} trips
-                &middot;
-                {{ h.window_begin.strftime('%Y-%m-%d') }} →
-                {{ h.window_end.strftime('%Y-%m-%d') }}
-              </span>
-            </h3>
-
-            {% if h.yard %}
-              <h3 style="margin-top: 1rem;">Yard Operations</h3>
-              <table class="preview-table">
-                <thead>
-                  <tr>
-                    <th>Station</th>
-                    <th>Average</th>
-                    <th>Longest</th>
-                    <th>Shortest</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><strong>Total Yard Time</strong></td>
-                    <td>{{ h.yard.avg_total_seconds | fmt_duration }}</td>
-                    <td>{{ h.yard.max_total_seconds | fmt_duration }}</td>
-                    <td>{{ h.yard.min_total_seconds | fmt_duration }}</td>
-                  </tr>
-                  {% for key, label in [
-                    ('maintenance', 'Maintenance'),
-                    ('waybill',     'Waybill'),
-                    ('fueling',     'Fueling'),
-                    ('loading',     'Loading'),
-                    ('weighing',    'Weighing'),
-                    ('waiting',     'Waiting (Dispatch)'),
-                  ] %}
-                    {% set op = h.yard.operations[key] %}
-                    <tr>
-                      <td>{{ label }}</td>
-                      <td>{{ op.avg_seconds | fmt_duration }}</td>
-                      <td>{{ op.max_seconds | fmt_duration }}</td>
-                      <td>{{ op.min_seconds | fmt_duration }}</td>
-                    </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            {% endif %}
-
-            <h3 style="margin-top: 1.5rem;">Rest and Breaks</h3>
-            <table class="preview-table">
-              <thead>
-                <tr>
-                  <th>Metric</th>
-                  <th>Average per trip</th>
-                  <th>Longest</th>
-                  <th>Shortest</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Duration of mandatory rest break</td>
-                  <td>{{ h.rests.avg_seconds | fmt_duration }}</td>
-                  <td>{{ h.rests.max_seconds | fmt_duration }}</td>
-                  <td>{{ h.rests.min_seconds | fmt_duration }}</td>
-                </tr>
-                <tr>
-                  <td>Number of stops exceeding 5 mins</td>
-                  <td>{{ h.stops.avg_count | round(1) }}</td>
-                  <td>{{ h.stops.max_count }}</td>
-                  <td>{{ h.stops.min_count }}</td>
-                </tr>
-                <tr>
-                  <td>Duration of stops exceeding 5 mins</td>
-                  <td>{{ h.stops.avg_seconds | fmt_duration }}</td>
-                  <td>{{ h.stops.max_seconds | fmt_duration }}</td>
-                  <td>{{ h.stops.min_seconds | fmt_duration }}</td>
-                </tr>
-              </tbody>
-            </table>
-
-            <h3 style="margin-top: 1.5rem;">Driver Behaviour</h3>
-            <table class="preview-table">
-              <thead>
-                <tr>
-                  <th>Event</th>
-                  <th>Total events</th>
-                  <th>Max speed (kph)</th>
-                  <th>Avg max (kph)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Hard braking</td>
-                  <td>{{ hist_behav('hard_braking', 'total_events') }}</td>
-                  <td>{{ hist_behav('hard_braking', 'max_speed') }}</td>
-                  <td>{{ hist_behav('hard_braking', 'avg_max_speed') }}</td>
-                </tr>
-                <tr>
-                  <td>Hard acceleration</td>
-                  <td>{{ hist_behav('hard_acceleration', 'total_events') }}</td>
-                  <td>{{ hist_behav('hard_acceleration', 'max_speed') }}</td>
-                  <td>{{ hist_behav('hard_acceleration', 'avg_max_speed') }}</td>
-                </tr>
-                <tr>
-                  <td>Hard cornering</td>
-                  <td>{{ hist_behav('hard_cornering', 'total_events') }}</td>
-                  <td>{{ hist_behav('hard_cornering', 'max_speed') }}</td>
-                  <td>{{ hist_behav('hard_cornering', 'avg_max_speed') }}</td>
-                </tr>
-                <tr>
-                  <td>Speeding &lt;10 kph over</td>
-                  <td>{{ hist_behav('speeding_10', 'total_events') }}</td>
-                  <td>{{ hist_behav('speeding_10', 'max_speed') }}</td>
-                  <td>{{ hist_behav('speeding_10', 'avg_max_speed') }}</td>
-                </tr>
-                <tr>
-                  <td>Speeding &lt;20 kph over</td>
-                  <td>{{ hist_behav('speeding_20', 'total_events') }}</td>
-                  <td>{{ hist_behav('speeding_20', 'max_speed') }}</td>
-                  <td>{{ hist_behav('speeding_20', 'avg_max_speed') }}</td>
-                </tr>
-                <tr>
-                  <td>Speeding &gt;20 kph over</td>
-                  <td>{{ hist_behav('speeding_over_20', 'total_events') }}</td>
-                  <td>{{ hist_behav('speeding_over_20', 'max_speed') }}</td>
-                  <td>{{ hist_behav('speeding_over_20', 'avg_max_speed') }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        {% else %}
-          <div class="summary-section">
-            <h3>Previous 3 months</h3>
-            <p class="muted">History data is not available for this report.</p>
-          </div>
-        {% endif %}
-      </div>
-
-      <div class="tab-panel" data-panel="trips" hidden>
-        {% if c.trips %}
-          <table class="preview-table">
-            <thead>
-              <tr><th>#</th><th>Start</th><th>End</th><th>Duration</th></tr>
-            </thead>
-            <tbody>
-              {% for t in c.trips %}
-                <tr>
-                  <td>{{ loop.index }}</td>
-                  <td style="text-align: left;">{{ t.start.strftime('%Y-%m-%d %H:%M:%S') }}</td>
-                  <td style="text-align: left;">{{ t.end.strftime('%Y-%m-%d %H:%M:%S') }}</td>
-                  <td>{{ t.duration_s | fmt_duration }}</td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        {% else %}
-          <p class="muted">No trips detected in this window.</p>
-        {% endif %}
-      </div>
-
-      <div class="tab-panel" data-panel="stops" hidden>
-        <h3>Mandatory Rest Breaks &ge; 2 hrs ({{ cur.rest_break_count or 0 }})</h3>
-        {% if cur.rest_intervals %}
-          <div class="table-scroll">
-            <table class="preview-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Start</th>
-                  <th>End</th>
-                  <th>Duration</th>
-                  <th>Address</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for r in cur.rest_intervals %}
-                  <tr>
-                    <td>{{ loop.index }}</td>
-                    <td style="text-align: left;">{{ r.start.strftime('%Y-%m-%d %H:%M:%S') }}</td>
-                    <td style="text-align: left;">{{ r.end.strftime('%Y-%m-%d %H:%M:%S') }}</td>
-                    <td>{{ r.seconds | fmt_duration }}</td>
-                    <td style="text-align: left; font-size: 0.82rem; color: #666;">{{ r.address or '' }}</td>
-                    <td style="text-align: right;">
-                      {% if r.lat is not none and r.lng is not none %}
-                        <button type="button" class="event-map-btn"
-                                data-lat="{{ r.lat }}" data-lng="{{ r.lng }}"
-                                data-label="Rest break"
-                                data-time="{{ r.start.strftime('%Y-%m-%d %H:%M:%S') }}"
-                                data-kind="rest">
-                          Map
-                        </button>
-                      {% endif %}
-                    </td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        {% else %}
-          <p class="muted">No rest breaks ≥ 2 hrs in this trip.</p>
-        {% endif %}
-
-        <h3 style="margin-top: 1.5rem;">All Stops &ge; 5 min ({{ cur.count }})</h3>
-        {% if cur.intervals %}
-          <div class="table-scroll">
-            <table class="preview-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Start</th>
-                  <th>End</th>
-                  <th>Duration</th>
-                  <th>Address</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for s in cur.intervals %}
-                  <tr>
-                    <td>{{ loop.index }}</td>
-                    <td style="text-align: left;">{{ s.start.strftime('%Y-%m-%d %H:%M:%S') }}</td>
-                    <td style="text-align: left;">{{ s.end.strftime('%Y-%m-%d %H:%M:%S') }}</td>
-                    <td>{{ s.seconds | fmt_duration }}</td>
-                    <td style="text-align: left; font-size: 0.82rem; color: #666;">{{ s.address or '' }}</td>
-                    <td style="text-align: right;">
-                      {% if s.lat is not none and s.lng is not none %}
-                        <button type="button" class="event-map-btn"
-                                data-lat="{{ s.lat }}" data-lng="{{ s.lng }}"
-                                data-label="Stop"
-                                data-time="{{ s.start.strftime('%Y-%m-%d %H:%M:%S') }}"
-                                data-kind="stop">
-                          Map
-                        </button>
-                      {% endif %}
-                    </td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        {% else %}
-          <p class="muted">No stops detected.</p>
-        {% endif %}
-      </div>
-
-      <div class="tab-panel" data-panel="events" hidden>
-        {% if ev.events %}
-          <table class="preview-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Time</th>
-                <th>Type</th>
-                <th>Speed (kph)</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for e in ev.events %}
-                <tr>
-                  <td>{{ loop.index }}</td>
-                  <td style="text-align: left;">{{ e.time }}</td>
-                  <td style="text-align: left;">{{ e.type }}</td>
-                  <td>{{ '%.1f' | format(e.speed) }}</td>
-                  <td style="text-align: right;">
-                    {% if e.lat is not none and e.lng is not none %}
-                      <button type="button" class="event-map-btn"
-                              data-lat="{{ e.lat }}" data-lng="{{ e.lng }}"
-                              data-label="{{ e.type }}"
-                              data-time="{{ e.time }}"
-                              data-kind="{{ e.kind }}">
-                        Map
-                      </button>
-                    {% else %}
-                      <span class="muted" style="font-size:0.75rem;" title="No coordinates in this alarm">no fix</span>
-                    {% endif %}
-                  </td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        {% else %}
-          <p class="muted">No events recorded in this window.</p>
-        {% endif %}
-      </div>
-    </div>
-
     {% if not view_mode %}
       <p style="text-align: center; color: #666; font-size: 0.9rem;">
         Not what you expected? <a href="{{ url_for('index') }}">Search again</a>.
@@ -868,12 +914,51 @@
   {% endif %}
 
 {% endblock %}
-
 {% block head %}
   {{ super() }}
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <style>
+    /* ---- Summary tab: current-trip | 3-month side-by-side ---- */
+    .summary-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      align-items: start;
+    }
+    /* When body.wide is not present, the container is 780px.
+       Stack the summary grid to a single column so it fills that width nicely. */
+    body:not(.wide) .summary-grid {
+      grid-template-columns: 1fr;
+    }
+    .summary-col { min-width: 0; }
+    .summary-col-wide { grid-column: 1 / -1; }
+    .summary-col > .summary-section { margin-bottom: 0; }
+    .summary-col-head {
+      display: inline-block;
+      font-size: 0.68rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      background: var(--brand-light, #eaf2fb);
+      color: var(--brand, #1e5f9e);
+      padding: 1px 6px;
+      border-radius: 6px;
+      margin-left: 0.4rem;
+      vertical-align: middle;
+    }
+      .summary-empty { background: #fafbfc; }
+    
+      .summary-section .preview-table th:not(:first-child),
+      .summary-section .preview-table td:not(:first-child) {
+      text-align: right;
+    }
+
+    @media (max-width: 900px) {
+      .summary-grid { grid-template-columns: 1fr; }
+      .summary-col-wide { grid-column: auto; }
+    }
+
     .event-map-btn {
       background: #eaf2fb;
       color: #1e5f9e;

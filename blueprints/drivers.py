@@ -186,6 +186,31 @@ def _role_choices() -> list[dict]:
         {"value": "trainee",      "label": "Trainee"},
     ]
 
+def _driver_choices_for_admin(selected_id: str | None = None) -> list[dict]:
+    """Return a list of active drivers for use in admin dropdowns.
+    
+    Provides the `driver_id`, `full_name`, and `staff_id` fields, plus
+    a `selected` boolean if a specific ID matches.
+    """
+    try:
+        # Fetch up to 500 active drivers
+        result = drivers_svc.list_drivers(
+            page=1, per_page=500, include_inactive=False, include_deleted=False
+        )
+    except Exception:
+        log.exception("_driver_choices_for_admin: list_drivers failed")
+        return []
+
+    out = []
+    for d in result.get("drivers", []):
+        out.append({
+            "driver_id": d["id"],
+            "full_name": d["full_name"],
+            "staff_id":  d.get("staff_id") or "",
+            "selected":  (d["id"] == selected_id),
+        })
+    return out
+
 
 # ---------------------------------------------------------------------------
 # Management
