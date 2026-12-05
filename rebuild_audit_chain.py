@@ -26,8 +26,9 @@ from services.audit import _row_digest, _client, verify_chain
 
 GENESIS = "0" * 64
 PAGE = 500
-MAX_RETRIES = 5
-BACKOFF_SECONDS = (1, 2, 4, 8, 16)
+MAX_RETRIES = 12
+# 1, 2, 4, 8, 16, 30, 30, 30, 30, 30, 30, 30  — total up to ~4 min of retry per row
+BACKOFF_SECONDS = (1, 2, 4, 8, 16, 30, 30, 30, 30, 30, 30, 30) 
 
 
 def _diagnose(client) -> dict:
@@ -85,10 +86,13 @@ def _update_with_retry(client, row_id: str, payload: dict) -> bool:
             last_exc = exc
             msg = str(exc).lower()
             retryable = any(k in msg for k in (
-                "10054", "reset", "timeout", "readerror",
-                "connection", "temporarily unavailable", "502", "503",
-                "504", "too many connections",
-            ))
+    "10054", "reset", "timeout", "timed out",
+    "readerror", "readtimeout", "writetimeout",
+    "connect", "connection", "temporarily unavailable",
+    "502", "503", "504", "too many connections",
+    "server disconnected", "remote protocol error",
+    "incomplete chunked read", "stream closed",
+))
             if not retryable:
                 print(f"  !! non-retryable error for {row_id}: {exc}")
                 return False
