@@ -130,42 +130,18 @@ def note_call(method: str, ok: bool) -> None:
                 "window_id", 1
             ).execute()
 
-        # --- 3. Atomic increment (insert if missing) ---
-        # Supabase's Python client has no clean atomic-increment API, so
-        # we do it in two steps: try the UPDATE, fall back to INSERT.
-        #
-        # To keep it safe under concurrency, the UPDATE uses a
-        # conditional `count = count + 1` via a plain UPDATE — Postgres
-        # guarantees atomicity for the row itself. Two concurrent UPDATEs
-        # against the same row queue up automatically (row-level lock).
+        # --- 3. Atomic increment via Postgres RPC --------------------
+        # See sql/2026_12_05_api_usage_increment.sql (Block 18). The
+        # previous read-modify-write could lose counts under the
+        # 4-way fan-out in jimi.parallel_call. This calls a single
+        # atomic function.
         try:
-            # Read current count
-            existing = (client.table("api_usage_counters")
-                        .select("count")
-                        .eq("window_id", 1)
-                        .eq("method", method)
-                        .limit(1)
-                        .execute().data or [])
-            if existing:
-                new_count = int(existing[0]["count"]) + 1
-                (client.table("api_usage_counters")
-                 .update({"count": new_count, "updated_at": now.isoformat()})
-                 .eq("window_id", 1)
-                 .eq("method", method)
-                 .execute())
-            else:
-                (client.table("api_usage_counters")
-                 .insert({
-                     "window_id":  1,
-                     "method":     method,
-                     "count":      1,
-                     "updated_at": now.isoformat(),
-                 })
-                 .execute())
+            client.rpc("api_usage_increment", {
+                "p_window_id": 1,
+                "p_method":    method,
+            }).execute()
         except Exception as exc:
-            # If the counter write fails, log but do NOT fail the call —
-            # a broken counter should not break a working report.
-            log.warning("api_usage_counters increment failed: %s", exc)
+            log.warning("api_usage_increment RPC failed: %s", exc)
 
         # Invalidate the status cache so the next /api/usage picks up
         # the new count.
@@ -280,24 +256,15 @@ def status() -> dict:
         reset_at = (window_started + timedelta(hours=24)
                     if window_started else None)
 
-        # --- 2. Auto-clear expired window ---
+        # --- 2. Window rollover is done by note_call, not status() ---
+        # The previous code reset the window from the read path, which
+        # meant a tab that kept /api/usage open could reset the counter
+        # at exactly the 24 h mark — wiping counts mid-use. Rollover now
+        # only happens on the next successful call, inside note_call().
         if reset_at is not None and now >= reset_at:
-            client.table("api_usage_counters").delete().eq("window_id", 1).execute()
-            client.table("api_usage_window").update({
-                "window_started_at": None,
-                "limited_at":        None,
-                "message":           None,
-                "last_clear":        now.isoformat(),
-                "updated_at":        now.isoformat(),
-            }).eq("id", 1).execute()
-            with _limited_flag_lock:
-                _limited_flag["value"] = False
-
-            window_started = None
-            limited_at     = None
-            last_clear     = now
-            message        = ""
-            reset_at       = None
+            # Report the pending reset without mutating the DB.
+            log.info("api_usage window expired at %s; will reset on next "
+                     "successful call", reset_at.isoformat())
 
         # --- 3. Read counters ---
         counters = (client.table("api_usage_counters")

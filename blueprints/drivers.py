@@ -249,9 +249,11 @@ def index():
         result = {"drivers": [], "page": 1, "per_page": 50,
                   "total": 0, "has_more": False}
 
+    # One query for the whole page, not one per driver.
+    ids = [d["id"] for d in result["drivers"] if d.get("id")]
+    open_by_driver = drivers_svc.current_assignments_for_drivers(ids)
     for d in result["drivers"]:
-        d["current_assignment"] = drivers_svc.current_assignment_for_driver(
-            d["id"])
+        d["current_assignment"] = open_by_driver.get(d["id"])
 
     return render_template(
         "drivers/index.html",
@@ -575,9 +577,14 @@ def api_list():
     except drivers_svc.DriverError as exc:
         return jsonify({"error": str(exc)}), 502
 
+    # One query for all open assignments — replaces the per-driver N+1
+    # that made this endpoint take ~10 s at per_page=200.
+    ids = [d["id"] for d in result["drivers"] if d.get("id")]
+    open_by_driver = drivers_svc.current_assignments_for_drivers(ids)
+
     out = []
     for d in result["drivers"]:
-        cur = drivers_svc.current_assignment_for_driver(d["id"])
+        cur = open_by_driver.get(d["id"])
         out.append({
             "driver_id":     d["id"],
             "full_name":     d["full_name"],

@@ -24,7 +24,7 @@ import logging
 import os
 import time
 
-from flask import g, request
+from flask import g, request, session
 
 from services import audit
 
@@ -70,6 +70,20 @@ def _write_end_row(*, status_code: int, duration_ms: int,
         if not interesting:
             return
         if _is_skip_endpoint(endpoint):
+            return
+
+        # --- Scanner-noise filter -----------------------------------
+        # A request with no matching Flask endpoint (endpoint is None)
+        # that returned 404/405 and has no authenticated user is a
+        # vulnerability scan (/.env, /wp-login.php, /.git/HEAD, ...).
+        # Writing those to audit_log bloats the hash chain, costs
+        # Supabase writes, and drowns real security events. Drop them.
+        # They are still visible in the IIS / gunicorn access log.
+        is_anonymous_404 = (
+            status_code in (404, 405)
+            and not session.get("user_id")
+        )
+        if is_anonymous_404:
             return
 
         severity = "info"

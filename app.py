@@ -91,6 +91,60 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 app = Flask(__name__)
 app.secret_key = FLASK_SECRET
 
+# --- Session cookie hardening -------------------------------------------
+# HTTPS-only cookie, not readable from JS, not sent on cross-site POSTs.
+# PERMANENT_SESSION_LIFETIME must be shorter than user_sessions TTL; the
+# DB layer still expires at 30 d, but the cookie shouldn't outlive 8 h of
+# inactivity on a shared ops workstation.
+from datetime import timedelta as _td
+app.config.update(
+    SESSION_COOKIE_SECURE=True,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=_td(hours=8),
+    PREFERRED_URL_SCHEME="https",
+)
+
+
+# --- Origin / Referer CSRF guard ----------------------------------------
+# Cheap defence-in-depth on top of SameSite=Lax. Only enforced for
+# mutating verbs; GET/HEAD/OPTIONS are untouched so health checks and
+# the polling endpoints keep working.
+_CSRF_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
+
+def _allowed_origins() -> set[str]:
+    # Derived from the request so it works on Render, the company
+    # server, and localhost without extra config.
+    base = f"{request.scheme}://{request.host}"
+    return {base, base.replace("http://", "https://", 1)}
+
+
+@app.before_request
+def _csrf_origin_guard():
+    if request.method in _CSRF_SAFE_METHODS:
+        return None
+    if request.endpoint in ("auth.login", "auth.register",
+                            "auth.forgot_password", "auth.reset_password"):
+        # These are the entry points; still require same-origin, but
+        # they're the highest-traffic POSTs so keep the check tight.
+        pass
+    origin = request.headers.get("Origin") or ""
+    referer = request.headers.get("Referer") or ""
+    source = origin or referer
+    if not source:
+        # Some old browsers omit both on same-origin POSTs. SameSite=Lax
+        # already protects us here; don't hard-fail.
+        return None
+    allowed = _allowed_origins()
+    # Behind Cloudflare the browser Origin is the public host; the app
+    # sees that host in request.host because of CF-Connecting-Host /
+    # proxy headers, so the set matches.
+    if any(source.startswith(a) for a in allowed):
+        return None
+    log.warning("CSRF origin mismatch: source=%r allowed=%r path=%s",
+                source, allowed, request.path)
+    abort(403)
+
 
 def _int_env(name: str, default: int, lo: int, hi: int) -> int:
     try:

@@ -13,8 +13,16 @@
 
     <form method="post">
       <div class="field">
+        <label for="invite_code">Invite code</label>
+        <input type="text" id="invite_code" name="invite_code" required
+               autofocus autocomplete="off">
+        <p class="muted" style="font-size: 0.8rem; margin: 0.25rem 0 0;">
+          Ask an administrator for the current code.
+        </p>
+      </div>
+      <div class="field">
         <label for="full_name">Full name</label>
-        <input type="text" id="full_name" name="full_name" required autofocus
+        <input type="text" id="full_name" name="full_name" required
                value="{{ full_name or '' }}">
       </div>
       <div class="field">

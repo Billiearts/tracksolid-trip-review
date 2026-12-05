@@ -23,7 +23,7 @@ max_requests_jitter = 50
 
 accesslog = "-"
 errorlog = "-"
-loglevel = os.environ.get("GUNICORN_LOGLEVEL", "debug")
+loglevel = os.environ.get("GUNICORN_LOGLEVEL", "info")
 
 forwarded_allow_ips = "*"
 
@@ -158,7 +158,8 @@ def post_fork(server, worker):
     except Exception as exc:
         server.log.warning("worker %s: could not start audit maintenance: %s",
                            worker.pid, exc)
-        # Start the job worker in this worker process.
+
+    # Start the job worker in this worker process.
     try:
         from services import job_worker
         job_worker.start()

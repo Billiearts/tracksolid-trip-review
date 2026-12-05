@@ -20,7 +20,10 @@ from services.supabase_client import anon_client, admin_client
 log = logging.getLogger(__name__)
 
 
-PRIMARY_SUPER_ADMIN_EMAIL = "williamokyere360@gmail.com"
+from config import PRIMARY_SUPER_ADMIN_EMAIL  # noqa: F401  re-exported
+
+# Normalised for comparisons against user-supplied email casing.
+_PRIMARY_EMAIL_NORM = (PRIMARY_SUPER_ADMIN_EMAIL or "").strip().lower()
 
 
 class AuthError(Exception):

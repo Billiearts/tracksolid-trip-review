@@ -22,10 +22,32 @@ _previews: dict[str, dict] = {}
 _previews_lock = Lock()
 
 
+_PREVIEWS_PER_USER = 50
+
+
 def store_preview(preview_id: str, state: dict) -> None:
-    """Insert or replace a preview; evict oldest if over the limit."""
+    """Insert or replace a preview; evict the oldest of the *same user*.
+
+    The old code evicted oldest-global, which meant user A lost their
+    previews because user B had generated 200 in total. Now each user
+    keeps their own last `_PREVIEWS_PER_USER`, and a new user can never
+    push an existing user's work out.
+    """
     with _previews_lock:
         _previews[preview_id] = state
+
+        owner = state.get("created_by") or ""
+        mine = sorted(
+            (kv for kv in _previews.items()
+             if (kv[1].get("created_by") or "") == owner),
+            key=lambda kv: kv[1].get("queued_at")
+            or datetime.min.replace(tzinfo=timezone.utc),
+        )
+        # Evict oldest of this owner's previews beyond the cap.
+        for k, _ in mine[:max(0, len(mine) - _PREVIEWS_PER_USER)]:
+            _previews.pop(k, None)
+
+        # Hard global cap as a memory backstop, evicting oldest overall.
         if len(_previews) > _PREVIEW_LIMIT:
             oldest = sorted(
                 _previews.items(),

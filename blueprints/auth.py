@@ -4,13 +4,14 @@ blueprints/auth.py — sign-in, sign-up, sign-out, password reset.
 from __future__ import annotations
 
 import logging
+import time as _t
 
 from flask import (
     Blueprint, render_template, request, redirect, url_for,
-    session, flash,
+    session, flash, abort, make_response,
 )
 
-from config import SUPABASE_URL, SUPABASE_ANON_KEY
+from config import SUPABASE_URL, SUPABASE_ANON_KEY, REGISTRATION_INVITE_CODE
 from services import sessions as sessions_svc
 from services import audit
 from services.live_fleet import forget_session as _forget_viewer
@@ -33,6 +34,51 @@ def _auth_render(template: str, **kwargs):
     return render_template(template, **kwargs)
 
 
+# ---------------------------------------------------------------------------
+# Rate limiting (in-process sliding window, per-worker)
+# ---------------------------------------------------------------------------
+_LOGIN_IP_LIMIT    = 10
+_LOGIN_EMAIL_LIMIT = 5
+_FORGOT_IP_LIMIT   = 5
+_WINDOW_SECONDS    = 15 * 60
+
+_rate_windows: dict[str, list[float]] = {}
+
+
+def _client_ip() -> str:
+    cf = (request.headers.get("CF-Connecting-IP") or "").strip()
+    if cf and request.headers.get("CF-Ray"):
+        return cf
+    fwd = request.headers.get("X-Forwarded-For") or ""
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return (request.remote_addr or "").strip()
+
+
+def _rate_ok(bucket: str, limit: int) -> bool:
+    now = _t.monotonic()
+    cutoff = now - _WINDOW_SECONDS
+    win = [t for t in _rate_windows.get(bucket, []) if t > cutoff]
+    if len(win) >= limit:
+        _rate_windows[bucket] = win
+        return False
+    win.append(now)
+    _rate_windows[bucket] = win
+    return True
+
+
+def _too_many(bucket: str, target: str = "") -> None:
+    audit.record(
+        "auth.rate_limited", target=target, detail=f"bucket={bucket}",
+        outcome="failure", meta={"bucket": bucket, "ip": _client_ip()},
+    )
+    abort(429, description="Too many attempts. Try again in a few minutes.")
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
@@ -42,6 +88,12 @@ def login():
             flash("Email and password are required.", "error")
             return _auth_render("auth/login.html")
 
+        ip = _client_ip()
+        if not _rate_ok(f"login:ip:{ip}", _LOGIN_IP_LIMIT):
+            _too_many(f"login:ip:{ip}", email)
+        if not _rate_ok(f"login:email:{email.lower()}", _LOGIN_EMAIL_LIMIT):
+            _too_many(f"login:email:{email.lower()}", email)
+
         try:
             user = auth_login(email, password)
         except AuthError as exc:
@@ -49,7 +101,7 @@ def login():
                 "auth.login_failed",
                 target=email,
                 detail=str(exc)[:400],
-                email=email,        # may be a bogus address, but log it
+                email=email,
             )
             flash(str(exc), "error")
             return _auth_render("auth/login.html")
@@ -100,6 +152,32 @@ def login():
 @bp.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
+        # Registration disabled unless REGISTRATION_INVITE_CODE is set,
+        # and the submitted code must match it.
+        if not REGISTRATION_INVITE_CODE:
+            audit.record(
+                "auth.register_blocked",
+                target=(request.form.get("email") or "")[:200],
+                detail="registration disabled (no invite code configured)",
+                outcome="failure",
+            )
+            flash("Registration is disabled. Ask an administrator to create "
+                  "your account.", "error")
+            return _auth_render("auth/register.html",
+                                full_name="", email="")
+
+        submitted_code = (request.form.get("invite_code") or "").strip()
+        if submitted_code != REGISTRATION_INVITE_CODE:
+            audit.record(
+                "auth.register_blocked",
+                target=(request.form.get("email") or "")[:200],
+                detail="wrong invite code", outcome="failure",
+            )
+            flash("Invalid invite code.", "error")
+            return _auth_render("auth/register.html",
+                                full_name=request.form.get("full_name") or "",
+                                email=request.form.get("email") or "")
+
         full_name = (request.form.get("full_name") or "").strip()
         email     = (request.form.get("email") or "").strip()
         password  = request.form.get("password") or ""
@@ -143,7 +221,6 @@ def logout():
     if sid:
         sessions_svc.delete(sid)
         _forget_viewer(sid)
-    # Record before clearing the session.
     audit.record_diff(
         "auth.logout",
         before={
@@ -165,6 +242,10 @@ def forgot_password():
         if not email:
             flash("Please enter your email address.", "error")
             return _auth_render("auth/forgot_password.html", email=email)
+
+        ip = _client_ip()
+        if not _rate_ok(f"forgot:ip:{ip}", _FORGOT_IP_LIMIT):
+            _too_many(f"forgot:ip:{ip}", email)
 
         redirect_to = url_for("auth.reset_password", _external=True)
 
@@ -191,10 +272,13 @@ def forgot_password():
 @bp.route("/reset-password", methods=["GET", "POST"])
 def reset_password():
     if request.method == "GET":
-        return _auth_render(
+        html = _auth_render(
             "auth/reset_password.html",
             access_token=request.args.get("access_token") or "",
         )
+        resp = make_response(html)
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        return resp
 
     access_token = (request.form.get("access_token") or "").strip()
     password     = request.form.get("password") or ""

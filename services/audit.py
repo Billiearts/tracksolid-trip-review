@@ -159,12 +159,37 @@ def _redact_any(obj) -> tuple[object, bool]:
 # ---------------------------------------------------------------------------
 
 def _ip() -> str | None:
+    """Real client IP, preferring Cloudflare's header when present.
+
+    Order of trust:
+      1. CF-Connecting-IP — set by Cloudflare, not spoofable by the
+         browser when the request actually came through CF.
+      2. True-Client-IP — Cloudflare Enterprise equivalent.
+      3. X-Forwarded-For[0] — only trustworthy if the request came from
+         a proxy we control (IIS / ARR / Render edge). We accept it as a
+         last resort, because a direct origin hit could spoof it, but
+         the CF header wins whenever both exist.
+      4. request.remote_addr — the socket peer.
+
+    The `Cf-Ray` header is used as a "the request really came through
+    Cloudflare" sanity check for the CF-Connecting-IP path.
+    """
     if not has_request_context():
         return None
     try:
+        cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+        cf_ray = request.headers.get("CF-Ray")
+        if cf_ip and cf_ray:
+            return cf_ip[:64]
+
+        true_ip = (request.headers.get("True-Client-IP") or "").strip()
+        if true_ip and cf_ray:
+            return true_ip[:64]
+
         fwd = request.headers.get("X-Forwarded-For")
         if fwd:
             return fwd.split(",")[0].strip()[:64]
+
         return (request.remote_addr or "")[:64] or None
     except Exception:
         return None
@@ -873,9 +898,33 @@ def acknowledge_alert(alert_id: str, *, user_id: str | None,
 
 def prune(*, debug_days: int = 7, info_days: int = 90,
           notice_days: int = 180, warning_days: int = 365,
-          critical_days: int = 3650) -> dict:
+          critical_days: int = 3650,
+          anonymous_request_days: int = 30) -> dict:
+    """Delete old audit rows.
+
+    Adds a dedicated sweep for `request.end` rows with no actor
+    (unauthenticated traffic). Those are mostly scanner probes; keeping
+    them for a full `warning` retention window (365 d) is what made the
+    table — and `verify_chain()` runtime — blow up.
+    """
     deleted = {}
     now = datetime.now(timezone.utc)
+
+    # --- 1. Scanner / anonymous request noise -----------------------
+    try:
+        cutoff = (now - timedelta(days=anonymous_request_days)).isoformat()
+        resp = (_client().table("audit_log")
+                .delete()
+                .eq("event", "request.end")
+                .is_("actor_id", "null")
+                .lt("created_at", cutoff)
+                .execute())
+        deleted["anonymous_request_end"] = len(resp.data or [])
+    except Exception as exc:
+        log.warning("audit.prune(anonymous_request_end) failed: %s", exc)
+        deleted["anonymous_request_end"] = 0
+
+    # --- 2. Severity-windowed retention for everything else ---------
     windows = {
         "debug":    now - timedelta(days=debug_days),
         "info":     now - timedelta(days=info_days),
@@ -895,6 +944,7 @@ def prune(*, debug_days: int = 7, info_days: int = 90,
             log.warning("audit.prune(%s) failed: %s", sev, exc)
             deleted[sev] = 0
 
+    # --- 3. Acknowledged alerts ------------------------------------
     try:
         cutoff = (now - timedelta(days=90)).isoformat()
         resp = (_client().table("audit_alert")

@@ -631,6 +631,45 @@ def current_assignment_for_driver(driver_id: str) -> dict | None:
     rows = list_assignments(driver_id=driver_id, active_only=True, limit=1)
     return rows[0] if rows else None
 
+def current_assignments_for_drivers(
+        driver_ids: Iterable[str],
+) -> dict[str, dict]:
+    """Return {driver_id: open_assignment} for a batch of drivers.
+
+    Single Supabase query — replaces the N+1 in
+    `blueprints/drivers.api_list` and `blueprints/drivers.index`, which
+    previously called `current_assignment_for_driver()` per row and made
+    the list endpoint take ~10 seconds for 200 drivers.
+
+    Uses a *lighter* SELECT than `_ASSIGNMENT_SELECT` (no
+    `creator`/`releaser` joins), because list views don't render those.
+    """
+    ids = [d for d in (driver_ids or []) if d]
+    if not ids:
+        return {}
+
+    # Chunked IN() — PostgREST has a URL length limit.
+    out: dict[str, dict] = {}
+    CHUNK = 100
+    for i in range(0, len(ids), CHUNK):
+        chunk = ids[i:i + CHUNK]
+        try:
+            resp = (_client().table("truck_assignments")
+                    .select("id,driver_id,imei,truck_id,assigned_at,"
+                            "released_at,notes")
+                    .in_("driver_id", chunk)
+                    .is_("released_at", "null")
+                    .execute())
+        except Exception:
+            log.exception("current_assignments_for_drivers failed")
+            continue
+        for row in (resp.data or []):
+            did = row.get("driver_id")
+            if did and did not in out:
+                out[did] = _row_to_assignment(row)
+
+    return out
+
 
 def current_assignment_for_truck(truck_id: str) -> dict | None:
     if not truck_id:

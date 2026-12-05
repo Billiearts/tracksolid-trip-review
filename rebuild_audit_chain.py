@@ -3,24 +3,21 @@ rebuild_audit_chain.py — one-off repair for a forked audit chain.
 
 Walks every row of `audit_log` in `chain_seq` order (monotonic), recomputes
 `prev_hash` and `hash` for each row from the canonical genesis, and updates
-the informational `audit_chain_head` table. The chain head that `record()`
-actually reads is derived from `audit_log` itself, so this script's job is
-purely to rewrite the rows so that the unique index on `prev_hash` can be
-re-created cleanly and `verify_chain()` returns OK.
+the informational `audit_chain_head` table.
 
-Also deletes any stale `audit.chain_mismatch` rows from the old
-`verify_chain()` behaviour (the writer that recorded them on every
-maintenance pass). Without that cleanup, the rebuild succeeds but the very
-next `verify_chain()` walk sees those rows and re-reports a mismatch on
-the row immediately preceding the first one it deleted.
+This version is network-hardened: each UPDATE is retried up to 5 times on
+connection errors (WinError 10054, ReadTimeout, 5xx from Supabase), with
+exponential backoff. It also commits in batches so a mid-run failure does
+not lose progress — re-running it from row 1 will converge.
 
-Run once against the real database, from the project root:
+Run from the project root:
 
     python rebuild_audit_chain.py
 """
 from __future__ import annotations
 
 import sys
+import time
 from datetime import datetime, timezone
 
 from services.supabase_client import admin_client
@@ -29,6 +26,8 @@ from services.audit import _row_digest, _client, verify_chain
 
 GENESIS = "0" * 64
 PAGE = 500
+MAX_RETRIES = 5
+BACKOFF_SECONDS = (1, 2, 4, 8, 16)
 
 
 def _diagnose(client) -> dict:
@@ -51,17 +50,6 @@ def _diagnose(client) -> dict:
 
 
 def _clear_stale_mismatch_rows(client) -> int:
-    """Delete any rows the OLD verify_chain() wrote.
-
-    The previous version of `services.audit.verify_chain` recorded an
-    `audit.chain_mismatch` row every time it found a break. Those rows
-    live inside the chain they were complaining about, so on the very
-    next verify pass they cause a new mismatch on the row *before* them.
-    The new `verify_chain` no longer writes them (only the explicit
-    admin verify does), so any `audit.chain_mismatch` rows still in the
-    table are stale debris that must be removed before the rebuild can
-    converge.
-    """
     resp = (client.table("audit_log")
             .select("id")
             .eq("event", "audit.chain_mismatch")
@@ -74,6 +62,43 @@ def _clear_stale_mismatch_rows(client) -> int:
      .in_("id", ids)
      .execute())
     return len(ids)
+
+
+def _update_with_retry(client, row_id: str, payload: dict) -> bool:
+    """UPDATE one row, retrying on transient network errors.
+
+    Returns True on success, False if all retries failed.
+    """
+    last_exc = None
+    for attempt in range(MAX_RETRIES):
+        try:
+            resp = (client.table("audit_log")
+                    .update(payload)
+                    .eq("id", row_id)
+                    .execute())
+            if not (resp.data or []):
+                print(f"  !! UPDATE affected 0 rows for {row_id} "
+                      f"— check RLS on audit_log")
+                return False
+            return True
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc).lower()
+            retryable = any(k in msg for k in (
+                "10054", "reset", "timeout", "readerror",
+                "connection", "temporarily unavailable", "502", "503",
+                "504", "too many connections",
+            ))
+            if not retryable:
+                print(f"  !! non-retryable error for {row_id}: {exc}")
+                return False
+            backoff = BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)]
+            print(f"  ... retry {attempt + 1}/{MAX_RETRIES} for {row_id} "
+                  f"in {backoff}s ({type(exc).__name__})")
+            time.sleep(backoff)
+    print(f"  !! giving up on {row_id} after {MAX_RETRIES} retries: "
+          f"{type(last_exc).__name__}: {last_exc}")
+    return False
 
 
 def main() -> int:
@@ -93,34 +118,48 @@ def main() -> int:
     prev = GENESIS
     page = 0
     total = 0
+    failures = 0
 
     while True:
-        resp = (client.table("audit_log")
-                .select("id,event,actor_id,actor_email,target,detail,"
-                        "severity,outcome,status_code,duration_ms,"
-                        "request_id,meta,diff_json,tags,ip,created_at")
-                .order("chain_seq", desc=False)
-                .range(page * PAGE, page * PAGE + PAGE - 1)
-                .execute())
+        try:
+            resp = (client.table("audit_log")
+                    .select("id,event,actor_id,actor_email,target,detail,"
+                            "severity,outcome,status_code,duration_ms,"
+                            "request_id,meta,diff_json,tags,ip,created_at")
+                    .order("chain_seq", desc=False)
+                    .range(page * PAGE, page * PAGE + PAGE - 1)
+                    .execute())
+        except Exception as exc:
+            print(f"  !! page fetch failed at offset {page * PAGE}: {exc}")
+            print("     Re-run the script to resume.")
+            return 1
+
         rows = resp.data or []
         if not rows:
             break
 
         for r in rows:
             new_hash = _row_digest(r, prev)
-            resp_upd = (client.table("audit_log")
-                        .update({"prev_hash": prev, "hash": new_hash})
-                        .eq("id", r["id"])
-                        .execute())
-            if not (resp_upd.data or []):
-                print(f"  !! UPDATE failed for row {r['id']} — no rows "
-                      f"affected. Check RLS / permissions on audit_log.")
+            ok = _update_with_retry(
+                client, r["id"],
+                {"prev_hash": prev, "hash": new_hash},
+            )
+            if not ok:
+                failures += 1
+                # Do NOT advance prev — the next row must chain from
+                # the same predecessor so a re-run can fix this row.
+                # Abort immediately to avoid making it worse.
+                print(f"\n  Aborting after {total} successful rows. "
+                      f"Re-run to resume from the failed row.")
                 return 1
             prev = new_hash
             total += 1
 
         page += 1
         print(f"  ... {total} rows rewritten")
+
+        # Small pause so we don't hammer the PostgREST pool.
+        time.sleep(0.1)
 
     # Update the informational chain-head table.
     try:

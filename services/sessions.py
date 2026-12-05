@@ -79,11 +79,25 @@ def load(session_id: str) -> dict | None:
             pass
 
     # Bump last_seen_at so the admin page's Last login column reflects
-    # real activity, not just the original sign-in.
+    # real activity, not just the original sign-in. Throttled to once
+    # per 60 s per session — otherwise every AJAX call on the page is
+    # a Supabase write, which is both slow and quota-hungry.
     try:
-        client.table("user_sessions").update({
-            "last_seen_at": _now().isoformat(),
-        }).eq("id", session_id).execute()
+        last = row.get("last_seen_at")
+        bump = True
+        if last:
+            try:
+                last_dt = datetime.fromisoformat(
+                    str(last).replace("Z", "+00:00"))
+                if (datetime.now(timezone.utc) - last_dt
+                        ) < timedelta(seconds=60):
+                    bump = False
+            except ValueError:
+                pass
+        if bump:
+            client.table("user_sessions").update({
+                "last_seen_at": _now().isoformat(),
+            }).eq("id", session_id).execute()
     except Exception:
         log.debug("session load: last_seen bump failed for %s", session_id)
 
