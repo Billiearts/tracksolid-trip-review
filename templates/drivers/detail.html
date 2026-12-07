@@ -124,6 +124,36 @@
     opacity: 0.55;
     cursor: not-allowed;
   }
+
+  /* ---- assignment history table fixes ---- */
+  .admin-table-history {
+    width: 100%;
+    min-width: 900px; /* Ensures the table stays wide enough to fit everything */
+    table-layout: auto;
+  }
+  .admin-table-history th,
+  .admin-table-history td {
+    vertical-align: top;
+    padding: 0.6rem 0.5rem;
+  }
+  .admin-table-history th:nth-child(2),
+  .admin-table-history td:nth-child(2),
+  .admin-table-history th:nth-child(3),
+  .admin-table-history td:nth-child(3) {
+    min-width: 110px; /* Gives the Assigned and Released columns breathing room */
+  }
+  .admin-table-history th:nth-child(n+4),
+  .admin-table-history td:nth-child(n+4) {
+    /* Center-align Reason, Released by, Assigned by, Checklist */
+    text-align: center;
+  }
+  .admin-table-history .notes-cell {
+    min-width: 200px;
+    max-width: 300px; /* Forces notes to wrap before they push the table too wide */
+    white-space: normal;
+    word-break: break-word;
+  }
+
 </style>
 {% endblock %}
 
@@ -140,6 +170,11 @@
       </span>
     </h2>
     <div style="display:flex; gap:0.4rem;">
+      {% if can_view_reports %}
+        <a class="btn-download" href="{{ url_for('drivers.report', driver_id=driver.id) }}">
+          View Report
+        </a>
+      {% endif %}
       {% if can_edit and not driver.deleted_at %}
         <a class="btn-edit"
            href="{{ url_for('drivers.edit_driver', driver_id=driver.id) }}">Edit</a>
@@ -248,25 +283,27 @@
         <p class="checklist-preamble">
           <strong>Should you have an accident, these answers will be used
           in the investigation.</strong>
+        </p>
+         <p class="checklist-preamble">
           Please confirm each item with the driver before assigning.
         </p>
 
         <label class="checklist-item">
           <input type="checkbox" name="checklist_rested" id="checklist_rested"
                  value="on" required>
-          <span>1. The driver has had enough rest.</span>
+          <span> The driver confirmed he had enough rest.</span>
         </label>
 
         <label class="checklist-item">
           <input type="checkbox" name="checklist_sober" id="checklist_sober"
                  value="on" required>
-          <span>2. The driver has not taken any drugs or alcohol.</span>
+          <span> The driver has not taken any drugs or alcohol.</span>
         </label>
 
         <label class="checklist-item">
           <input type="checkbox" name="checklist_fit" id="checklist_fit"
                  value="on" required>
-          <span>3. The driver has confirmed nothing at home is bothering
+          <span> The driver has confirmed nothing at home is bothering
                 them that would affect their driving.</span>
         </label>
       </fieldset>
@@ -283,10 +320,22 @@
       </div>
 
       {% if can_override_rest and rest_until %}
-        <label class="override-box" style="display:flex;">
-          <input type="checkbox" name="override_rest" id="override-rest">
-          <span>Override the rest-period guard for this assignment</span>
-        </label>
+        <div style="background: #fff7e6; border: 1px solid #f0d9a8; border-radius: 6px; padding: 0.75rem; margin-bottom: 0.6rem;">
+          <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0; color: #8a5a00; font-weight: 500;">
+            <input type="checkbox" name="override_rest" id="override-rest">
+            <span>Override the rest-period guard</span>
+          </label>
+          
+          <div id="override-reason-wrap" style="display:none; margin-top: 0.75rem;">
+            <label for="override_reason" style="font-size:0.85rem; color: #8a5a00;">Reason for override (required)</label>
+            <input type="text" id="override_reason" name="override_reason" 
+                   placeholder="e.g., Emergency dispatch, driver fully rested" 
+                   style="width:100%; border-color: #f0d9a8;">
+            <p class="muted" style="font-size:0.78rem; margin:0.25rem 0 0; color: #8a5a00;">
+              This reason will be permanently recorded in the driver's assignment history and audit log.
+            </p>
+          </div>
+        </div>
       {% endif %}
 
       <div class="field" style="margin-top:0.6rem;">
@@ -310,7 +359,7 @@
   <h3 style="font-size:0.95rem; margin:0 0 0.75rem;">Assignment history</h3>
   {% if assignments %}
     <div class="table-scroll">
-      <table class="admin-table">
+      <table class="admin-table admin-table-history">
         <thead>
           <tr>
             <th>Truck</th>
@@ -319,18 +368,17 @@
             <th>Reason</th>
             <th>Released by</th>
             <th>Assigned by</th>
-            <th>Checklist</th>
             <th>Notes</th>
           </tr>
         </thead>
         <tbody>
           {% for a in assignments %}
             <tr>
-              <td>{{ a.truck_id }}</td>
-              <td>{{ a.assigned_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
-              <td>
+              <td style="white-space: nowrap;">{{ a.truck_id }}</td>
+              <td style="white-space: nowrap;">{{ a.assigned_at.strftime('%Y-%m-%d') }}<br><span class="muted" style="font-size:0.85em;">{{ a.assigned_at.strftime('%H:%M') }}</span></td>
+              <td style="white-space: nowrap;">
                 {% if a.released_at %}
-                  {{ a.released_at.strftime('%Y-%m-%d %H:%M:%S') }}
+                  {{ a.released_at.strftime('%Y-%m-%d') }}<br><span class="muted" style="font-size:0.85em;">{{ a.released_at.strftime('%H:%M') }}</span>
                 {% else %}
                   <span class="status status-running">Current</span>
                 {% endif %}
@@ -368,17 +416,7 @@
                   <span class="muted">—</span>
                 {% endif %}
               </td>
-              <td>
-                {% if a.checklist_completed_at %}
-                  <span class="status status-done"
-                        title="Completed {{ a.checklist_completed_at.strftime('%Y-%m-%d %H:%M') }}">
-                    ✓ verified
-                  </span>
-                {% else %}
-                  <span class="muted">—</span>
-                {% endif %}
-              </td>
-              <td>{{ a.notes or '—' }}</td>
+              <td class="notes-cell">{{ a.notes or '—' }}</td>
             </tr>
           {% endfor %}
         </tbody>
@@ -530,6 +568,25 @@
     activeIdx = -1;
     renderList();
   });
+
+    // ---- Rest Override logic ------------------------------------------
+  const overrideCheck = document.getElementById('override-rest');
+  const reasonWrap    = document.getElementById('override-reason-wrap');
+  const reasonInput   = document.getElementById('override_reason');
+
+  if (overrideCheck && reasonWrap && reasonInput) {
+    overrideCheck.addEventListener('change', function() {
+      if (this.checked) {
+        reasonWrap.style.display = 'block';
+        reasonInput.required = true;
+        reasonInput.focus();
+      } else {
+        reasonWrap.style.display = 'none';
+        reasonInput.required = false;
+        reasonInput.value = '';
+      }
+    });
+  }
 
   async function loadTrucks() {
     const url = "{{ url_for('drivers.api_available_trucks') }}";

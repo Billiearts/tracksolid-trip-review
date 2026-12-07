@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+
+{% block heading %}Driver Report: {{ driver.full_name }}{% endblock %}
+
+{% block body_class %}wide{% endblock %}
+
+{% block head %}
+<style>
+  @media print {
+    .no-print { display: none !important; }
+    body { background: white; }
+    .card { box-shadow: none; border: 1px solid #ccc; break-inside: avoid; }
+  }
+  
+  .report-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    margin-bottom: 1.5rem;
+    border-bottom: 2px solid #eaeaea;
+    padding-bottom: 1rem;
+  }
+  .report-title { margin: 0; font-size: 1.5rem; }
+  .report-dates { color: #666; font-size: 0.9rem; margin-top: 0.25rem; }
+  
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  .stat-box {
+    background: #f9fbfd;
+    border: 1px solid #d7dbe0;
+    border-radius: 6px;
+    padding: 1rem;
+    text-align: center;
+  }
+  .stat-value {
+    font-size: 2rem;
+    font-weight: 700;
+    color: #1e5f9e;
+    line-height: 1.2;
+  }
+  .stat-label {
+    font-size: 0.8rem;
+    color: #555;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-top: 0.25rem;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card no-print" style="margin-bottom: 1rem;">
+  <form method="get" action="{{ url_for('drivers.report', driver_id=driver.id) }}" style="display:flex; gap:1rem; align-items:flex-end; flex-wrap:wrap;">
+    <div class="field-inline" style="margin:0;">
+      <label>Start Date</label>
+      <input type="date" name="begin" value="{{ begin_str }}" required>
+    </div>
+    <div class="field-inline" style="margin:0;">
+      <label>End Date</label>
+      <input type="date" name="end" value="{{ end_str }}" required>
+    </div>
+    <button type="submit">Update Report</button>
+    <button type="button" class="btn-edit" onclick="window.print()">Print / PDF</button>
+    <a class="btn-edit" href="{{ url_for('drivers.detail', driver_id=driver.id) }}" style="margin-left:auto;">Back to Profile</a>
+  </form>
+</div>
+
+<div class="card">
+  <div class="report-header">
+    <div>
+      <h2 class="report-title">Driver Activity Report</h2>
+      <div class="report-dates">
+        <strong>{{ driver.full_name }}</strong> 
+        {% if driver.staff_id %}({{ driver.staff_id }}){% endif %}
+        &bull; {{ driver.driver_role_label }}
+      </div>
+    </div>
+    <div style="text-align:right; font-size:0.85rem; color:#666;">
+      Period: <strong>{{ begin.strftime('%Y-%m-%d') }}</strong> to <strong>{{ end.strftime('%Y-%m-%d') }}</strong><br>
+      Generated: {{ now.strftime('%Y-%m-%d %H:%M') if now else '' }}
+    </div>
+  </div>
+
+  <!-- Summary Stats -->
+  <div class="stat-grid">
+    <div class="stat-box">
+      <div class="stat-value">{{ summary.total_trips }}</div>
+      <div class="stat-label">Total Trips</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value">{{ summary.hours_on_duty }}</div>
+      <div class="stat-label">Hours Assigned</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value">{{ summary.trucks_driven }}</div>
+      <div class="stat-label">Trucks Driven</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value">{{ summary.checklists_completed }}</div>
+      <div class="stat-label">Safety Checklists</div>
+    </div>
+  </div>
+
+  <!-- Trips Table -->
+  <h3 style="font-size:1.1rem; margin:2rem 0 0.75rem;">Trip History</h3>
+  {% if trips %}
+    <div class="table-scroll">
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>Truck</th>
+            <th>Start Time</th>
+            <th>End Time</th>
+            <th>Duration</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in trips %}
+            <tr>
+              <td><strong>{{ t.truck_id }}</strong></td>
+              <td>{{ t.start.strftime('%Y-%m-%d %H:%M') }}</td>
+              <td>
+                {% if t.end %}
+                  {{ t.end.strftime('%Y-%m-%d %H:%M') }}
+                {% else %}
+                  <span class="status status-running">In Progress</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if t.end %}
+                  {% set duration = (t.end - t.start).total_seconds() / 3600 %}
+                  {{ "%.1f"|format(duration) }} hrs
+                {% else %}
+                  —
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No trips recorded in this period.</p>
+  {% endif %}
+
+  <!-- Assignments Table -->
+  <h3 style="font-size:1.1rem; margin:2rem 0 0.75rem;">Assignment Log</h3>
+  {% if assignments %}
+    <div class="table-scroll">
+      <table class="admin-table">
+        <thead>
+          <tr>
+            <th>Truck</th>
+            <th>Assigned</th>
+            <th>Released</th>
+            <th>Safety Checklist</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in assignments %}
+            <tr>
+              <td><strong>{{ a.truck_id }}</strong></td>
+              <td>{{ a.assigned_at.strftime('%Y-%m-%d %H:%M') }}</td>
+              <td>
+                {% if a.released_at %}
+                  {{ a.released_at.strftime('%Y-%m-%d %H:%M') }}
+                {% else %}
+                  <span class="status status-running">Current</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if a.checklist_completed_at %}
+                  <span style="color: #256b2a; font-weight: 600;">✓ Verified</span>
+                {% else %}
+                  <span class="muted">—</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No assignments recorded in this period.</p>
+  {% endif %}
+
+</div>
+{% endblock %}

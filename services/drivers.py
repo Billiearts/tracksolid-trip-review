@@ -161,6 +161,49 @@ class DriverError(RuntimeError):
 
 
 # ---------------------------------------------------------------------------
+# Safety checklist
+# ---------------------------------------------------------------------------
+
+# The three mandatory pre-assignment confirmations. Keys match the
+# checklist_* column suffixes on truck_assignments.
+SAFETY_CHECKLIST_ITEMS = (
+    ("rested", "The driver confirmed he had enough rest."),
+    ("sober",  "The driver has not taken any drugs or alcohol."),
+    ("fit",    "The driver has confirmed nothing at home is bothering "
+               "them that would affect their driving."),
+)
+
+
+def _normalise_checklist(checklist: dict | None) -> dict:
+    """Coerce a submitted checklist into a strict {rested,sober,fit: bool}.
+
+    A missing key is a fail, never a pass.
+    """
+    checklist = checklist or {}
+    out = {}
+    for key, _label in SAFETY_CHECKLIST_ITEMS:
+        raw = checklist.get(key)
+        if isinstance(raw, bool):
+            out[key] = raw
+        else:
+            out[key] = str(raw).strip().lower() in ("on", "true", "1", "yes")
+    return out
+
+
+def _assert_checklist_complete(checklist: dict | None) -> dict:
+    """Raise DriverError if any required item was not ticked."""
+    normalised = _normalise_checklist(checklist)
+    missing = [label for key, label in SAFETY_CHECKLIST_ITEMS
+               if not normalised[key]]
+    if missing:
+        raise DriverError(
+            "Safety checklist incomplete. Confirm with the driver: "
+            + " ".join(missing)
+        )
+    return normalised
+
+
+# ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
 
@@ -365,6 +408,11 @@ def _row_to_assignment(row: dict) -> dict:
         "created_by":          row.get("created_by"),
         "assigned_by_email":   creator.get("email") or "",
         "assigned_by_name":    creator.get("full_name") or "",
+        "checklist_rested":        bool(row.get("checklist_rested")),
+        "checklist_sober":         bool(row.get("checklist_sober")),
+        "checklist_fit":           bool(row.get("checklist_fit")),
+        "checklist_completed_at":  _parse_dt(row.get("checklist_completed_at")),
+        "checklist_completed_by":  row.get("checklist_completed_by"),
     }
 
 
@@ -589,6 +637,8 @@ def soft_delete_driver(driver_id: str) -> None:
 _ASSIGNMENT_SELECT = (
     "id,driver_id,imei,truck_id,assigned_at,released_at,"
     "released_reason,released_by,notes,created_by,"
+    "checklist_rested,checklist_sober,checklist_fit,"
+    "checklist_completed_at,checklist_completed_by,"
     "creator:created_by(email,full_name),"
     "releaser:released_by(email,full_name)"
 )
@@ -920,22 +970,14 @@ def _resolve_imei_fallback(truck_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 def assign_driver(driver_id, truck_id, notes, created_by,
-                  override_rest=False):
-    """Create a new assignment row.
-
-    Rules:
-      * The driver must have no open assignment.
-      * The truck must have no open assignment (can't hand an already
-        assigned truck to a different driver).
-      * The driver must not still be in their rest period
-        (unless override_rest).
-
-    `created_by` / `assigned_by` are only written when we actually have
-    a non-empty string. Both columns have FK constraints (to profiles /
-    auth.users), so passing None or a malformed id would abort the
-    insert.
-    """
+                  override_rest=False, checklist=None, override_reason=None):
     client = _client()
+
+    # 0. Enforce the safety checklist BEFORE any DB writes. If this
+    #    raises, no row is created and no truck is "reserved" by a
+    #    failed attempt.
+    checklist_norm = _assert_checklist_complete(checklist)
+
     # 1. Driver already assigned?
     cur = current_assignment_for_driver(driver_id)
     if cur is not None:
@@ -971,23 +1013,35 @@ def assign_driver(driver_id, truck_id, notes, created_by,
                 f"{ru.strftime('%Y-%m-%d %H:%M UTC')}. "
                 f"Rest period is {get_rest_period_hours():g}h after release."
             )
+    elif override_rest:
+        if not override_reason or not str(override_reason).strip():
+            raise DriverError("A reason must be provided when overriding the rest period.")
+        
+        override_note = f"[REST OVERRIDE: {override_reason.strip()}]"
+        if notes:
+            notes = f"{notes} | {override_note}"
+        else:
+            notes = override_note
 
     # 4. Resolve IMEI server-side (never trust the browser)
     imei = _resolve_imei_for_truck(truck_id) or _resolve_imei_fallback(truck_id)
 
-    # 5. Build payload. Only include created_by / assigned_by when we
-    #    actually have a non-empty string, otherwise omit them so the
-    #    FKs to profiles(id) / auth.users(id) don't block the insert.
+    # 5. Build payload — now includes the checklist evidence.
     payload = {
         "driver_id": driver_id,
         "truck_id":  truck_id,
         "imei":      imei,
         "notes":     notes,
+        "checklist_rested":       checklist_norm["rested"],
+        "checklist_sober":        checklist_norm["sober"],
+        "checklist_fit":          checklist_norm["fit"],
+        "checklist_completed_at": datetime.now(timezone.utc).isoformat(),
     }
     actor = created_by.strip() if isinstance(created_by, str) else None
     if actor:
         payload["created_by"] = actor
         payload["assigned_by"] = actor
+        payload["checklist_completed_by"] = actor
 
     try:
         resp = client.table("truck_assignments").insert(payload).execute()
@@ -1409,3 +1463,88 @@ def annotate_trips_with_drivers(imei: str,
             t["driver_name"] = _driver_name_cached(chosen["driver_id"])
 
     return trips
+
+def generate_driver_report_data(driver_id: str, begin: datetime, end: datetime) -> dict | None:
+    """Aggregate trip and assignment data for a driver performance report."""
+    driver = get_driver(driver_id)
+    if not driver:
+        return None
+
+    # 1. Get assignments in this window
+    # We fetch all assignments for the driver and filter in Python to ensure we catch
+    # any assignment that overlaps the requested window (even if it started before).
+    all_assignments = list_assignments(driver_id=driver_id, limit=2000)
+    overlapping_assignments = []
+    
+    total_assigned_seconds = 0
+    trucks_used = set()
+    completed_checklists = 0
+
+    for a in all_assignments:
+        start = a["assigned_at"]
+        stop = a["released_at"] or datetime.now(timezone.utc)
+        
+        # Skip if the assignment ended before the window started
+        if stop < begin:
+            continue
+        # Skip if the assignment started after the window ended
+        if start > end:
+            continue
+            
+        overlapping_assignments.append(a)
+        if a["truck_id"]:
+            trucks_used.add(a["truck_id"])
+            
+        # Calculate overlap duration
+        overlap_start = max(start, begin)
+        overlap_end = min(stop, end)
+        if overlap_end > overlap_start:
+            total_assigned_seconds += (overlap_end - overlap_start).total_seconds()
+            
+        if a.get("checklist_completed_at"):
+            completed_checklists += 1
+
+    # 2. Get trips in this window
+    # Re-using the annotate function to get trip data for the trucks they drove
+    from report import find_trips
+    
+    all_trips = []
+    for truck_id in trucks_used:
+        try:
+            # We need the IMEI to fetch trips
+            imei = _resolve_imei_for_truck(truck_id)
+            if not imei:
+                continue
+                
+            trips = find_trips(imei, begin, end)
+            if trips:
+                # Stamp driver on trips (re-using existing helper logic)
+                annotate_trips_with_drivers(imei, trips)
+                # Only keep trips that actually belong to this driver
+                for t in trips:
+                    if t.get("driver_id") == driver_id:
+                        # Add truck info for the report table
+                        t["truck_id"] = truck_id
+                        all_trips.append(t)
+        except Exception as exc:
+            log.error(f"Report failed to fetch trips for {truck_id}: {exc}")
+
+    # Sort trips by start time
+    all_trips.sort(key=lambda x: x.get("start", datetime.min))
+
+    # Format durations
+    total_hours = round(total_assigned_seconds / 3600, 1)
+
+    return {
+        "driver": driver,
+        "begin": begin,
+        "end": end,
+        "summary": {
+            "total_trips": len(all_trips),
+            "trucks_driven": len(trucks_used),
+            "hours_on_duty": total_hours,
+            "checklists_completed": completed_checklists,
+        },
+        "assignments": overlapping_assignments,
+        "trips": all_trips,
+    }

@@ -105,6 +105,12 @@ def _can_override_rest() -> bool:
     return "drivers_override_rest" in (session.get("extra_roles") or [])
 
 
+def _can_view_reports() -> bool:
+    if session.get("role") in ("admin", "super_admin"):
+        return True
+    return "drivers_report" in (session.get("extra_roles") or [])
+
+
 def _is_admin() -> bool:
     return session.get("role") in ("admin", "super_admin")
 
@@ -436,8 +442,49 @@ def detail(driver_id):
         can_edit=_can_edit(),
         can_assign=_can_assign(),
         can_override_rest=_can_override_rest(),
+        can_view_reports=_can_view_reports(),  # <-- Added this
         is_admin=_is_admin(),
     )
+
+@bp.route("/<driver_id>/report", methods=["GET", "POST"])
+@login_required
+def report(driver_id):
+    _require_view()
+    if not _can_view_reports():
+        abort(403)
+        
+    driver = drivers_svc.get_driver(driver_id)
+    if not driver:
+        flash("Driver not found.", "error")
+        return redirect(url_for("drivers.index"))
+
+    # Default to the current month if no dates are provided
+    today = datetime.now(timezone.utc)
+    default_begin = today.replace(day=1).strftime('%Y-%m-%d')
+    default_end = today.strftime('%Y-%m-%d')
+
+    begin_str = request.args.get("begin", default_begin)
+    end_str = request.args.get("end", default_end)
+
+    try:
+        # Set time boundaries (00:00:00 to 23:59:59)
+        begin = datetime.strptime(begin_str, "%Y-%m-%d").replace(hour=0, minute=0, second=0, tzinfo=timezone.utc)
+        end = datetime.strptime(end_str, "%Y-%m-%d").replace(hour=23, minute=59, second=59, tzinfo=timezone.utc)
+    except ValueError:
+        flash("Invalid date format.", "error")
+        return redirect(url_for("drivers.detail", driver_id=driver_id))
+
+    report_data = drivers_svc.generate_driver_report_data(driver_id, begin, end)
+    
+    if not report_data:
+        flash("Could not generate report.", "error")
+        return redirect(url_for("drivers.detail", driver_id=driver_id))
+
+    # Pass date strings back for the form
+    report_data["begin_str"] = begin_str
+    report_data["end_str"] = end_str
+
+    return render_template("drivers/report.html", **report_data)
 
 
 # ---------------------------------------------------------------------------
@@ -507,26 +554,51 @@ def assign(driver_id):
         return redirect(url_for("drivers.detail", driver_id=driver_id))
 
     override_rest = want_rest_override and _can_override_rest()
+    override_reason = (request.form.get("override_reason") or "").strip()
+
+    # Read the three safety-checklist checkboxes. An unticked box
+    # simply doesn't submit, which the service treats as False —
+    # fail-closed. The service also re-validates, so a POST that
+    # bypasses the browser still cannot create an assignment without
+    # all three confirmations.
+    checklist = {
+        "rested": "checklist_rested" in request.form,
+        "sober":  "checklist_sober"  in request.form,
+        "fit":    "checklist_fit"    in request.form,
+    }
 
     try:
         a = drivers_svc.assign_driver(
             driver_id=driver_id, truck_id=truck_id,
             notes=notes, created_by=_caller_id(),
             override_rest=override_rest,
+            checklist=checklist,
+            override_reason=override_reason,
         )
     except drivers_svc.DriverError as exc:
         flash(str(exc), "error")
         return redirect(url_for("drivers.detail", driver_id=driver_id))
 
+    audit_detail = f"truck={truck_id}"
+    if override_rest:
+        audit_detail += f" [override: rest period - reason: {override_reason}]"
+
     audit.record(
         "driver.assign",
         target=driver["full_name"],
-        detail=(f"truck={truck_id}"
-                + (" [override: rest period]" if override_rest else "")),
-        meta={"driver_id": driver_id, "assignment_id": a["id"],
-              "truck_id": truck_id, "imei": a.get("imei"),
-              "assigned_by": _caller_id(),
-              "override_rest": override_rest},
+        detail=audit_detail + " [safety checklist: rested/sober/fit confirmed]",
+        meta={
+            "driver_id": driver_id,
+            "assignment_id": a["id"],
+            "truck_id": truck_id,
+            "imei": a.get("imei"),
+            "assigned_by": _caller_id(),
+            "override_rest": override_rest,
+            "override_reason": override_reason if override_rest else None,
+            "checklist_rested": checklist["rested"],
+            "checklist_sober":  checklist["sober"],
+            "checklist_fit":    checklist["fit"],
+        },
         severity="warning" if override_rest else "info",
     )
     flash(f"Assigned {driver['full_name']} to {truck_id}.", "success")

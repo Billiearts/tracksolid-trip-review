@@ -34,7 +34,8 @@ _EXTRA_ROLE_KEYS = {
     "extra_drivers_add":           "drivers_add",
     "extra_drivers_edit":          "drivers_edit",
     "extra_drivers_assign":        "drivers_assign",
-   "extra_trip_history_view": "trip_history_view",
+    "extra_drivers_report":        "drivers_report",       # <-- Added
+    "extra_trip_history_view":     "trip_history_view",
     "extra_drivers_override_trip": "drivers_override_trip",
 }
 
