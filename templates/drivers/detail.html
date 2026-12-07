@@ -83,6 +83,47 @@
     color: #8a5a00;
   }
   .override-box[hidden] { display: none; }
+
+  /* ---- safety checklist ---- */
+  .checklist-box {
+    border: 1px solid #d7dbe0;
+    border-radius: 6px;
+    padding: 0.75rem 0.9rem;
+    margin: 0 0 0.75rem;
+    background: #f9fbfd;
+  }
+  .checklist-box legend {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #1e5f9e;
+    padding: 0 0.35rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .checklist-preamble {
+    font-size: 0.82rem;
+    color: #555;
+    margin: 0 0 0.6rem;
+    line-height: 1.35;
+  }
+  .checklist-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-size: 0.88rem;
+    cursor: pointer;
+    margin-bottom: 0.45rem;
+    line-height: 1.35;
+  }
+  .checklist-item input[type="checkbox"] {
+    margin-top: 0.15rem;
+    flex: 0 0 auto;
+  }
+  .checklist-item span { flex: 1 1 auto; }
+  #assign-submit:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
 </style>
 {% endblock %}
 
@@ -200,8 +241,45 @@
   Loading trucks…
 </p>
       </div>
+
+      {# ---- Pre-assignment safety checklist ---- #}
+      <fieldset class="checklist-box" id="checklist-box">
+        <legend>Pre-assignment safety checklist</legend>
+        <p class="checklist-preamble">
+          <strong>Should you have an accident, these answers will be used
+          in the investigation.</strong>
+          Please confirm each item with the driver before assigning.
+        </p>
+
+        <label class="checklist-item">
+          <input type="checkbox" name="checklist_rested" id="checklist_rested"
+                 value="on" required>
+          <span>1. The driver has had enough rest.</span>
+        </label>
+
+        <label class="checklist-item">
+          <input type="checkbox" name="checklist_sober" id="checklist_sober"
+                 value="on" required>
+          <span>2. The driver has not taken any drugs or alcohol.</span>
+        </label>
+
+        <label class="checklist-item">
+          <input type="checkbox" name="checklist_fit" id="checklist_fit"
+                 value="on" required>
+          <span>3. The driver has confirmed nothing at home is bothering
+                them that would affect their driving.</span>
+        </label>
+      </fieldset>
+
       <div style="display:flex; gap:0.6rem; align-items:center; margin-bottom:0.6rem;">
-        <button type="submit">Assign</button>
+        <button type="submit" id="assign-submit" disabled
+                title="Please tick all three checklist items first.">
+          Assign
+        </button>
+        <span class="muted" id="assign-hint"
+              style="font-size:0.82rem;">
+          Tick all three checklist items to enable Assign.
+        </span>
       </div>
 
       {% if can_override_rest and rest_until %}
@@ -241,6 +319,7 @@
             <th>Reason</th>
             <th>Released by</th>
             <th>Assigned by</th>
+            <th>Checklist</th>
             <th>Notes</th>
           </tr>
         </thead>
@@ -289,6 +368,16 @@
                   <span class="muted">—</span>
                 {% endif %}
               </td>
+              <td>
+                {% if a.checklist_completed_at %}
+                  <span class="status status-done"
+                        title="Completed {{ a.checklist_completed_at.strftime('%Y-%m-%d %H:%M') }}">
+                    ✓ verified
+                  </span>
+                {% else %}
+                  <span class="muted">—</span>
+                {% endif %}
+              </td>
               <td>{{ a.notes or '—' }}</td>
             </tr>
           {% endfor %}
@@ -309,6 +398,14 @@
   const loadingHint = document.getElementById('truck-loading-hint');
   const form        = document.getElementById('assign-form');
   if (!input || !listEl || !form) return;
+
+  // ---- Safety checklist elements ------------------------------------
+  const checkRested  = document.getElementById('checklist_rested');
+  const checkSober   = document.getElementById('checklist_sober');
+  const checkFit     = document.getElementById('checklist_fit');
+  const submitBtn    = document.getElementById('assign-submit');
+  const assignHint   = document.getElementById('assign-hint');
+  const checklistBox = document.getElementById('checklist-box');
 
   let trucks    = [];
   let filtered  = [];
@@ -474,12 +571,43 @@
     }
   }
 
+  // ---- Safety checklist gate ----------------------------------------
+  function allChecked() {
+    return !!(checkRested && checkRested.checked
+           && checkSober  && checkSober.checked
+           && checkFit    && checkFit.checked);
+  }
+
+  function refreshGate() {
+    if (!submitBtn) return;
+    const ready = allChecked();
+    submitBtn.disabled = !ready;
+    if (assignHint) assignHint.style.display = ready ? 'none' : '';
+  }
+
+  [checkRested, checkSober, checkFit].forEach(function (el) {
+    if (el) el.addEventListener('change', refreshGate);
+  });
+  refreshGate();
+
+  // Single submit handler: covers both the truck-pick gate and the
+  // checklist gate. Listeners fire in registration order, so this one
+  // runs after the browser's own required-field validation (the
+  // checkboxes use `required`, so the browser will also block submit if
+  // any are unticked — this is belt-and-braces for browsers/JS that
+  // bypass that, and for programmatic submits).
   form.addEventListener('submit', function (e) {
     syncFromInput();
     if (!hiddenName.value) {
       e.preventDefault();
       alert('Please pick a truck from the list.');
       input.focus();
+      return;
+    }
+    if (!allChecked()) {
+      e.preventDefault();
+      alert('Please tick all three safety checklist items before assigning.');
+      if (checklistBox) checklistBox.scrollIntoView({ behavior: 'smooth' });
     }
   });
 
