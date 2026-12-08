@@ -2,20 +2,16 @@
 blueprints/webhook.py — Tracksolid Pro webhook receiver.
 """
 from __future__ import annotations
-
 import logging
 import os
-
+import threading
 from flask import Blueprint, request, jsonify
-
-from services.live_fleet import ingest_alarm_push
-
+from services import devices as devices_svc
+from services.fuel_worker import check_single_truck_fuel
 
 log = logging.getLogger(__name__)
 bp = Blueprint("webhook", __name__, url_prefix="/webhook")
-
 _WEBHOOK_TOKEN = os.environ.get("WEBHOOK_TOKEN", "")
-
 
 def _token_ok() -> bool:
     if not _WEBHOOK_TOKEN:
@@ -23,7 +19,6 @@ def _token_ok() -> bool:
         return False
     supplied = (request.args.get("token") or "").strip()
     return supplied == _WEBHOOK_TOKEN
-
 
 @bp.route("/jimi", methods=["GET", "POST"])
 def jimi():
@@ -33,26 +28,37 @@ def jimi():
 
     # GET probe from the portal
     if request.method == "GET":
-        log.info("webhook: GET probe acknowledged")
         return jsonify({"code": 0, "message": "success"}), 200
 
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
-        # Empty POST probe — acknowledge in the format the portal expects
-        log.info("webhook: empty POST acknowledged (likely a probe)")
         return jsonify({"code": 0, "message": "success"}), 200
 
     msg_type = (payload.get("msgType") or "").strip()
-    log.info("webhook: received msgType=%s", msg_type)
 
     if msg_type == "jimi.push.device.alarm":
+        # Trigger background fuel check if we can extract the IMEI
         try:
-            handled = ingest_alarm_push(payload)
+            # Tracksolid usually nests data inside a 'data' object or 'result'
+            data = payload.get("data") or {}
+            imei = data.get("imei")
+            if not imei:
+                # Fallback if it's nested in result
+                result = payload.get("result") or {}
+                imei = result.get("imei")
+            
+            if imei:
+                dev = devices_svc.find_device(imei)
+                if dev:
+                    truck_name = dev.get("deviceName")
+                    if truck_name:
+                        # Fire and forget thread so we don't block the webhook response
+                        threading.Thread(
+                            target=check_single_truck_fuel, 
+                            args=(truck_name, imei), 
+                            daemon=True
+                        ).start()
         except Exception:
-            log.exception("webhook: ingest_alarm_push raised")
-            return jsonify({"code": 0, "message": "success"}), 200
+            log.exception("webhook: fuel check trigger failed")
 
-        return jsonify({"code": 0, "message": "success"}), 200
-
-    log.info("webhook: unknown msgType=%r acknowledged as success", msg_type)
     return jsonify({"code": 0, "message": "success"}), 200

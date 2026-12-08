@@ -1,0 +1,290 @@
+{% extends "base.html" %}
+
+{% block heading %}Fuel Management{% endblock %}
+
+{% block body_class %}wide{% endblock %}
+
+{% block head %}
+<style>
+  body.wide .container { max-width: 1400px; }
+  
+  .fuel-table th, .fuel-table td {
+    vertical-align: middle;
+    padding: 0.6rem 0.5rem;
+  }
+  
+  .fuel-badge {
+    display: inline-block;
+    padding: 0.25rem 0.5rem;
+    border-radius: 4px;
+    font-weight: 600;
+    font-size: 0.85rem;
+    min-width: 70px;
+    text-align: center;
+  }
+  .fuel-ok { background: #e7f5e9; color: #256b2a; }
+  .fuel-low { background: #fff7e6; color: #8a5a00; }
+  .fuel-critical { background: #fde7e7; color: #a02525; }
+  .fuel-unknown { background: #f0f0f0; color: #888; }
+  
+  .threshold-input {
+    width: 70px;
+    padding: 0.25rem;
+    font-size: 0.85rem;
+    text-align: center;
+  }
+  
+  .user-checkbox-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    max-height: 120px;
+    overflow-y: auto;
+    border: 1px solid #c9ced6;
+    border-radius: 4px;
+    padding: 0.5rem;
+    background: #fff;
+    font-size: 0.85rem;
+    min-width: 180px;
+  }
+  .user-checkbox-list label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    cursor: pointer;
+    margin: 0;
+  }
+  
+  .row-low { background-color: #fffdf5 !important; }
+  .row-critical { background-color: #fff5f5 !important; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap: wrap; gap: 1rem;">
+    <h2 style="font-size:1.1rem; margin:0;">Fleet Fuel Levels</h2>
+    <div style="display:flex; gap:0.5rem;">
+      <button type="button" onclick="toggleSort()" class="btn-edit" id="sort-btn">
+        Sort: Default
+      </button>
+      <button type="button" onclick="fetchLiveLevels()" class="btn-download" id="refresh-btn">
+        Refresh
+      </button>
+    </div>
+  </div>
+
+  {% if can_edit %}
+  <form method="post" action="{{ url_for('fuel.settings') }}">
+    <div style="background: #f9fbfd; border: 1px solid #d7dbe0; border-radius: 6px; padding: 1rem; margin-bottom: 1.5rem;">
+      <h3 style="font-size:0.95rem; margin:0 0 1rem;">Global Defaults</h3>
+      <div style="display:flex; gap: 2rem; align-items: flex-start; flex-wrap: wrap;">
+        <div class="field-inline">
+          <label>Low Fuel (L)</label>
+          <input type="number" step="0.1" name="global_low" value="{{ global_low }}" class="threshold-input">
+        </div>
+        <div class="field-inline">
+          <label>Critical Fuel (L)</label>
+          <input type="number" step="0.1" name="global_critical" value="{{ global_critical }}" class="threshold-input">
+        </div>
+        <div class="field-inline">
+          <label>Default Notify Users</label>
+          <div class="user-checkbox-list">
+            {% for u in users %}
+              <label>
+                <input type="checkbox" name="global_notify_user_ids" value="{{ u.id }}"
+                       {% if u.id in global_notify_ids %}checked{% endif %}>
+                {{ u.full_name or u.email }}
+              </label>
+            {% endfor %}
+          </div>
+        </div>
+        <div style="align-self: flex-start; margin-top: 1.5rem;">
+          <button type="submit" class="btn-download">Save Defaults</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="table-scroll">
+      <table class="admin-table fuel-table" id="fuel-table">
+        <thead>
+          <tr>
+            <th>Truck</th>
+            <th>Current Fuel</th>
+            <th>Status</th>
+            <th>Last Updated</th>
+            <th style="text-align:center;">Override Low (L)</th>
+            <th style="text-align:center;">Override Critical (L)</th>
+            <th style="text-align:center;">Override Notify Users</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in trucks %}
+            <tr class="fuel-row" data-imei="{{ t.imei }}" data-low="{{ t.low_threshold }}" data-critical="{{ t.critical_threshold }}" data-default-index="{{ loop.index }}">
+              <td><strong>{{ t.truck_id }}</strong></td>
+              <td class="current-fuel" style="font-weight: 600; font-size: 1.1rem;">—</td>
+              <td class="fuel-status"><span class="fuel-badge fuel-unknown">Waiting...</span></td>
+              <td class="last-updated" style="font-size:0.8rem; color:#666;">—</td>
+              <td style="text-align:center;">
+                <input type="number" step="0.1" class="threshold-input" 
+                       name="truck_low_{{ t.truck_id }}" 
+                       value="{{ t.low_threshold if t.has_override else '' }}" 
+                       placeholder="{{ global_low }}">
+              </td>
+              <td style="text-align:center;">
+                <input type="number" step="0.1" class="threshold-input" 
+                       name="truck_critical_{{ t.truck_id }}" 
+                       value="{{ t.critical_threshold if t.has_override else '' }}" 
+                       placeholder="{{ global_critical }}">
+              </td>
+              <td style="text-align:center;">
+                <div class="user-checkbox-list">
+                  {% for u in users %}
+                    <label>
+                      <input type="checkbox" name="truck_notify_{{ t.truck_id }}" value="{{ u.id }}"
+                             {% if u.id in t.notify_user_ids %}checked{% endif %}>
+                      {{ u.full_name or u.email }}
+                    </label>
+                  {% endfor %}
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div style="margin-top: 1rem; display: flex; justify-content: flex-end;">
+      <button type="submit" class="btn-download">Save All Overrides</button>
+    </div>
+  </form>
+  {% else %}
+    <div class="table-scroll">
+      <table class="admin-table fuel-table" id="fuel-table">
+        <thead>
+          <tr>
+            <th>Truck</th>
+            <th>Current Fuel</th>
+            <th>Status</th>
+            <th>Last Updated</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in trucks %}
+            <tr class="fuel-row" data-imei="{{ t.imei }}" data-low="{{ t.low_threshold }}" data-critical="{{ t.critical_threshold }}" data-default-index="{{ loop.index }}">
+              <td><strong>{{ t.truck_id }}</strong></td>
+              <td class="current-fuel" style="font-weight: 600; font-size: 1.1rem;">—</td>
+              <td class="fuel-status"><span class="fuel-badge fuel-unknown">Waiting...</span></td>
+              <td class="last-updated" style="font-size:0.8rem; color:#666;">—</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</div>
+
+<script>
+let currentSort = 'default';
+
+document.addEventListener("DOMContentLoaded", function() {
+  fetchLiveLevels();
+});
+
+function toggleSort() {
+  if (currentSort === 'default') {
+    currentSort = 'asc';
+    document.getElementById('sort-btn').textContent = 'Sort: Low to High';
+  } else if (currentSort === 'asc') {
+    currentSort = 'desc';
+    document.getElementById('sort-btn').textContent = 'Sort: High to Low';
+  } else {
+    currentSort = 'default';
+    document.getElementById('sort-btn').textContent = 'Sort: Default';
+  }
+  applySort();
+}
+
+function applySort() {
+  const tbody = document.querySelector('#fuel-table tbody');
+  const rows = Array.from(tbody.querySelectorAll('tr'));
+  
+  rows.sort((a, b) => {
+    if (currentSort === 'default') {
+      return parseInt(a.dataset.defaultIndex) - parseInt(b.dataset.defaultIndex);
+    }
+    const fuelA = parseFloat(a.dataset.currentFuel) || -1;
+    const fuelB = parseFloat(b.dataset.currentFuel) || -1;
+    return currentSort === 'asc' ? fuelA - fuelB : fuelB - fuelA;
+  });
+  rows.forEach(row => tbody.appendChild(row));
+}
+
+async function fetchLiveLevels() {
+  const btn = document.getElementById('refresh-btn');
+  const originalText = btn.textContent;
+  btn.textContent = 'Refreshing...';
+  btn.disabled = true;
+
+  try {
+    // This now hits the DB, not the Tracksolid API.
+    const resp = await fetch("{{ url_for('fuel.api_levels') }}");
+    if (!resp.ok) throw new Error("Failed to fetch");
+    const data = await resp.json();
+    
+    const rows = document.querySelectorAll('.fuel-row');
+    const levelsMap = {};
+    data.levels.forEach(l => { levelsMap[l.imei] = l; });
+
+    rows.forEach(row => {
+      const imei = row.dataset.imei;
+      const low = parseFloat(row.dataset.low);
+      const crit = parseFloat(row.dataset.critical);
+      const fuelCell = row.querySelector('.current-fuel');
+      const statusCell = row.querySelector('.fuel-status');
+      const updatedCell = row.querySelector('.last-updated');
+      
+      const dbData = levelsMap[imei];
+      row.classList.remove('row-low', 'row-critical');
+      
+      if (!dbData || dbData.fuel_liters === null) {
+        fuelCell.textContent = 'No Data';
+        row.dataset.currentFuel = -1;
+        statusCell.innerHTML = '<span class="fuel-badge fuel-unknown">No Data</span>';
+        updatedCell.textContent = '—';
+      } else {
+        const level = dbData.fuel_liters;
+        fuelCell.textContent = level.toFixed(1) + ' L';
+        row.dataset.currentFuel = level;
+        
+        // Format the timestamp nicely
+        if (dbData.last_updated) {
+            const d = new Date(dbData.last_updated);
+            updatedCell.textContent = d.toLocaleString();
+        }
+        
+        let badgeClass = 'fuel-ok';
+        let label = 'OK';
+        
+        if (level <= crit) {
+          badgeClass = 'fuel-critical';
+          label = 'CRITICAL';
+          row.classList.add('row-critical');
+        } else if (level <= low) {
+          badgeClass = 'fuel-low';
+          label = 'Low';
+          row.classList.add('row-low');
+        }
+        statusCell.innerHTML = `<span class="fuel-badge ${badgeClass}">${label}</span>`;
+      }
+    });
+    applySort();
+  } catch (err) {
+    alert("Error loading data from server.");
+    console.error(err);
+  } finally {
+    btn.textContent = originalText;
+    btn.disabled = false;
+  }
+}
+</script>
+{% endblock %}

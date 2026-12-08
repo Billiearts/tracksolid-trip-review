@@ -130,6 +130,13 @@
         </label>
 
         <label style="display:flex; align-items:center; gap:0.5rem; font-size:0.9rem; cursor:pointer; margin-bottom:0.35rem;">
+          <input type="checkbox" name="extra_fuel_view"
+                 {% if 'fuel_view' in (user.extra_roles or []) %}checked{% endif %}>
+          Fuel monitoring — view levels
+          <span class="muted" style="font-size:0.8rem;">(see current fuel levels for the fleet)</span>
+        </label>
+
+        <label style="display:flex; align-items:center; gap:0.5rem; font-size:0.9rem; cursor:pointer; margin-bottom:0.35rem;">
           <input type="checkbox" name="extra_trip_history_view"
                  {% if 'trip_history_view' in (user.extra_roles or []) %}checked{% endif %}>
           Trip history viewer (Completed trips page)

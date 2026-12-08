@@ -123,10 +123,14 @@ def _allowed_origins() -> set[str]:
 def _csrf_origin_guard():
     if request.method in _CSRF_SAFE_METHODS:
         return None
+    # --- ADD THIS BLOCK ---
+    # Webhooks are server-to-server. They won't have an Origin/Referer header,
+    # and we don't want to block Tracksolid if Cloudflare strips them.
+    if request.path.startswith("/webhook/"):
+        return None
+    # ----------------------
     if request.endpoint in ("auth.login", "auth.register",
                             "auth.forgot_password", "auth.reset_password"):
-        # These are the entry points; still require same-origin, but
-        # they're the highest-traffic POSTs so keep the check tight.
         pass
     origin = request.headers.get("Origin") or ""
     referer = request.headers.get("Referer") or ""
@@ -172,6 +176,8 @@ from blueprints.auth       import bp as auth_bp
 from blueprints.admin      import bp as admin_bp
 from blueprints.live_fleet import bp as live_fleet_bp
 from blueprints.drivers    import bp as drivers_bp
+from blueprints.fuel       import bp as fuel_bp
+from blueprints.webhook    import bp as webhook_bp
 from blueprints import trip_history as trip_history_bp
 from blueprints import auto_release_admin as ar_admin_bp
 from blueprints import probe as probe_bp
@@ -184,6 +190,8 @@ app.register_blueprint(auth_bp)
 app.register_blueprint(admin_bp)
 app.register_blueprint(live_fleet_bp)
 app.register_blueprint(drivers_bp)
+app.register_blueprint(fuel_bp)
+app.register_blueprint(webhook_bp)
 
 
 try:
@@ -1978,6 +1986,13 @@ def _start_worker():
         log.info("auto-release sweeper started")
     except Exception as exc:
         log.error("could not start auto-release sweeper: %s", exc)
+
+    # try:
+    #     from services.fuel_worker import start_fuel_worker
+    #     start_fuel_worker(interval_minutes=5)
+    #     log.info("fuel monitoring worker started")
+    # except Exception as exc:
+    #     log.error("could not start fuel worker: %s", exc)
 
     # Warm the device cache once on startup so the first user who opens
     # a page with a truck dropdown doesn't pay the Tracksolid round trip
