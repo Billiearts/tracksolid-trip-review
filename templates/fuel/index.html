@@ -212,9 +212,14 @@ function applySort() {
     if (currentSort === 'default') {
       return parseInt(a.dataset.defaultIndex) - parseInt(b.dataset.defaultIndex);
     }
-    const fuelA = parseFloat(a.dataset.currentFuel) || -1;
-    const fuelB = parseFloat(b.dataset.currentFuel) || -1;
-    return currentSort === 'asc' ? fuelA - fuelB : fuelB - fuelA;
+    const fuelA = parseFloat(a.dataset.currentFuel);
+    const fuelB = parseFloat(b.dataset.currentFuel);
+    
+    // Treat 'NaN' (No Data) as 9999 so it goes to the end
+    const safeA = isNaN(fuelA) ? 9999 : fuelA;
+    const safeB = isNaN(fuelB) ? 9999 : fuelB;
+    
+    return currentSort === 'asc' ? safeA - safeB : safeB - safeA;
   });
   rows.forEach(row => tbody.appendChild(row));
 }
@@ -226,14 +231,19 @@ async function fetchLiveLevels() {
   btn.disabled = true;
 
   try {
-    // This now hits the DB, not the Tracksolid API.
     const resp = await fetch("{{ url_for('fuel.api_levels') }}");
     if (!resp.ok) throw new Error("Failed to fetch");
     const data = await resp.json();
     
     const rows = document.querySelectorAll('.fuel-row');
+    
+    // Create a dictionary of levels mapped by IMEI for fast lookup
     const levelsMap = {};
-    data.levels.forEach(l => { levelsMap[l.imei] = l; });
+    if (data.levels && Array.isArray(data.levels)) {
+        data.levels.forEach(l => { 
+            levelsMap[l.imei] = l; 
+        });
+    }
 
     rows.forEach(row => {
       const imei = row.dataset.imei;
@@ -244,24 +254,32 @@ async function fetchLiveLevels() {
       const updatedCell = row.querySelector('.last-updated');
       
       const dbData = levelsMap[imei];
+      
+      // Reset classes
       row.classList.remove('row-low', 'row-critical');
       
-      if (!dbData || dbData.fuel_liters === null) {
-        fuelCell.textContent = 'No Data';
-        row.dataset.currentFuel = -1;
-        statusCell.innerHTML = '<span class="fuel-badge fuel-unknown">No Data</span>';
-        updatedCell.textContent = '—';
+      // If no data exists in the DB yet for this truck
+      if (!dbData || dbData.fuel_liters === null || dbData.fuel_liters === undefined) {
+        fuelCell.textContent = '—';
+        row.dataset.currentFuel = ''; // Empty string for sorting
+        statusCell.innerHTML = '<span class="fuel-badge fuel-unknown">Waiting...</span>';
+        updatedCell.textContent = 'Never';
       } else {
-        const level = dbData.fuel_liters;
+        const level = parseFloat(dbData.fuel_liters);
         fuelCell.textContent = level.toFixed(1) + ' L';
         row.dataset.currentFuel = level;
         
-        // Format the timestamp nicely
+        // Format timestamp safely
         if (dbData.last_updated) {
-            const d = new Date(dbData.last_updated);
-            updatedCell.textContent = d.toLocaleString();
+            try {
+                const d = new Date(dbData.last_updated);
+                updatedCell.textContent = d.toLocaleString();
+            } catch(e) {
+                updatedCell.textContent = dbData.last_updated;
+            }
         }
         
+        // Determine Status Badge
         let badgeClass = 'fuel-ok';
         let label = 'OK';
         
@@ -277,10 +295,11 @@ async function fetchLiveLevels() {
         statusCell.innerHTML = `<span class="fuel-badge ${badgeClass}">${label}</span>`;
       }
     });
+    
     applySort();
   } catch (err) {
-    alert("Error loading data from server.");
-    console.error(err);
+    console.error("Error:", err);
+    alert("Error fetching fuel levels from the database.");
   } finally {
     btn.textContent = originalText;
     btn.disabled = false;
