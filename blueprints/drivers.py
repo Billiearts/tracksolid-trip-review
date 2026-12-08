@@ -556,15 +556,12 @@ def assign(driver_id):
     override_rest = want_rest_override and _can_override_rest()
     override_reason = (request.form.get("override_reason") or "").strip()
 
-    # Read the three safety-checklist checkboxes. An unticked box
-    # simply doesn't submit, which the service treats as False —
-    # fail-closed. The service also re-validates, so a POST that
-    # bypasses the browser still cannot create an assignment without
-    # all three confirmations.
+    # Read the four safety-checklist radio groups.
     checklist = {
-        "rested": "checklist_rested" in request.form,
-        "sober":  "checklist_sober"  in request.form,
-        "fit":    "checklist_fit"    in request.form,
+        "rested":    request.form.get("checklist_rested"),
+        "sober":     request.form.get("checklist_sober"),
+        "fit":       request.form.get("checklist_fit"),
+        "protocols": request.form.get("checklist_protocols"),
     }
 
     try:

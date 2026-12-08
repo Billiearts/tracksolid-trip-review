@@ -84,7 +84,7 @@
   }
   .override-box[hidden] { display: none; }
 
-  /* ---- safety checklist ---- */
+    /* ---- safety checklist ---- */
   .checklist-box {
     border: 1px solid #d7dbe0;
     border-radius: 6px;
@@ -106,23 +106,29 @@
     margin: 0 0 0.6rem;
     line-height: 1.35;
   }
-  .checklist-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.5rem;
+  .checklist-radio-group {
+    margin-bottom: 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid #eef2f8;
+  }
+  .checklist-radio-group:last-child {
+    border-bottom: none;
+    margin-bottom: 0;
+    padding-bottom: 0;
+  }
+  .checklist-question {
     font-size: 0.88rem;
-    cursor: pointer;
-    margin-bottom: 0.45rem;
+    font-weight: 500;
+    margin: 0 0 0.5rem;
     line-height: 1.35;
   }
-  .checklist-item input[type="checkbox"] {
-    margin-top: 0.15rem;
-    flex: 0 0 auto;
-  }
-  .checklist-item span { flex: 1 1 auto; }
-  #assign-submit:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
+  .checklist-radio-group label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.88rem;
+    margin-right: 1.5rem;
+    cursor: pointer;
   }
 
   /* ---- assignment history table fixes ---- */
@@ -281,42 +287,46 @@
       <fieldset class="checklist-box" id="checklist-box">
         <legend>Pre-assignment safety checklist</legend>
         <p class="checklist-preamble">
-          <strong>Should you have an accident, these answers will be used
-          in the investigation.</strong>
+          <strong>Should you have an accident, these answers will be used in the investigation.</strong>
         </p>
-         <p class="checklist-preamble">
-          Please confirm each item with the driver before assigning.
+        <p class="checklist-preamble">
+          Please confirm each question with the driver before assigning.
         </p>
 
-        <label class="checklist-item">
-          <input type="checkbox" name="checklist_rested" id="checklist_rested"
-                 value="on" required>
-          <span> The driver confirmed he had enough rest.</span>
-        </label>
+        <div class="checklist-radio-group">
+          <p class="checklist-question">1. Have you had enough rest?</p>
+          <label><input type="radio" name="checklist_rested" value="yes" required> Yes</label>
+          <label><input type="radio" name="checklist_rested" value="no" required> No</label>
+        </div>
 
-        <label class="checklist-item">
-          <input type="checkbox" name="checklist_sober" id="checklist_sober"
-                 value="on" required>
-          <span> The driver has not taken any drugs or alcohol.</span>
-        </label>
+        <div class="checklist-radio-group">
+          <p class="checklist-question">2. Have you taken any drugs or alcohol that may affect your ability to operate safely?</p>
+          <label><input type="radio" name="checklist_sober" value="yes" required> Yes</label>
+          <label><input type="radio" name="checklist_sober" value="no" required> No</label>
+        </div>
 
-        <label class="checklist-item">
-          <input type="checkbox" name="checklist_fit" id="checklist_fit"
-                 value="on" required>
-          <span> The driver has confirmed nothing at home is bothering
-                them that would affect their driving.</span>
-        </label>
+        <div class="checklist-radio-group">
+          <p class="checklist-question">3. Is there anything outside of work bothering you that will prevent you from driving the truck safely?</p>
+          <label><input type="radio" name="checklist_fit" value="yes" required> Yes</label>
+          <label><input type="radio" name="checklist_fit" value="no" required> No</label>
+        </div>
+
+        <div class="checklist-radio-group">
+          <p class="checklist-question">4. Do you agree to follow all safe driving protocols in operating the truck?</p>
+          <label><input type="radio" name="checklist_protocols" value="yes" required> Yes</label>
+          <label><input type="radio" name="checklist_protocols" value="no" required> No</label>
+        </div>
       </fieldset>
+
+      <div id="safety-warning" style="display:none; background: #fde7e7; color: #a02525; border: 1px solid #e2b3b3; border-radius: 6px; padding: 0.6rem 0.75rem; font-size: 0.85rem; margin-bottom: 0.75rem; font-weight: 500;">
+        The driver answered unsafely to one or more questions. You cannot assign them in this condition.
+      </div>
 
       <div style="display:flex; gap:0.6rem; align-items:center; margin-bottom:0.6rem;">
         <button type="submit" id="assign-submit" disabled
                 title="Please tick all three checklist items first.">
           Assign
         </button>
-        <span class="muted" id="assign-hint"
-              style="font-size:0.82rem;">
-          Tick all three checklist items to enable Assign.
-        </span>
       </div>
 
       {% if can_override_rest and rest_until %}
@@ -438,12 +448,10 @@
   if (!input || !listEl || !form) return;
 
   // ---- Safety checklist elements ------------------------------------
-  const checkRested  = document.getElementById('checklist_rested');
-  const checkSober   = document.getElementById('checklist_sober');
-  const checkFit     = document.getElementById('checklist_fit');
   const submitBtn    = document.getElementById('assign-submit');
   const assignHint   = document.getElementById('assign-hint');
   const checklistBox = document.getElementById('checklist-box');
+  const radios       = form.querySelectorAll('input[type="radio"]');
 
   let trucks    = [];
   let filtered  = [];
@@ -629,42 +637,63 @@
   }
 
   // ---- Safety checklist gate ----------------------------------------
+  const warningBox = document.getElementById('safety-warning');
+
   function allChecked() {
-    return !!(checkRested && checkRested.checked
-           && checkSober  && checkSober.checked
-           && checkFit    && checkFit.checked);
+    // We must ensure all 4 questions have an answer.
+    const rested = form.querySelector('input[name="checklist_rested"]:checked');
+    const sober  = form.querySelector('input[name="checklist_sober"]:checked');
+    const fit    = form.querySelector('input[name="checklist_fit"]:checked');
+    const proto  = form.querySelector('input[name="checklist_protocols"]:checked');
+    
+    return !!(rested && sober && fit && proto);
+  }
+
+  function answersAreSafe() {
+    if (!allChecked()) return false;
+    
+    const restedVal = form.querySelector('input[name="checklist_rested"]:checked').value;
+    const soberVal  = form.querySelector('input[name="checklist_sober"]:checked').value;
+    const fitVal    = form.querySelector('input[name="checklist_fit"]:checked').value;
+    const protoVal  = form.querySelector('input[name="checklist_protocols"]:checked').value;
+    
+    // Safe answers: rested=yes, sober=no, fit=no, protocols=yes
+    return (restedVal === 'yes' && soberVal === 'no' && fitVal === 'no' && protoVal === 'yes');
   }
 
   function refreshGate() {
     if (!submitBtn) return;
-    const ready = allChecked();
-    submitBtn.disabled = !ready;
-    if (assignHint) assignHint.style.display = ready ? 'none' : '';
+    
+    const complete = allChecked();
+    const safe     = answersAreSafe();
+    
+    // Show warning only if they answered everything, but picked an unsafe option
+    if (warningBox) {
+      warningBox.style.display = (complete && !safe) ? 'block' : 'none';
+    }
+
+    // Button is only enabled if all are checked AND all are safe
+    submitBtn.disabled = !(complete && safe);
+    
+    if (assignHint) {
+      assignHint.style.display = (complete && safe) ? 'none' : '';
+      assignHint.textContent = complete ? "Please correct the unsafe answers above." : "Answer all four questions to enable Assign.";
+    }
   }
 
-  [checkRested, checkSober, checkFit].forEach(function (el) {
-    if (el) el.addEventListener('change', refreshGate);
+  radios.forEach(function (el) {
+    el.addEventListener('change', refreshGate);
   });
   refreshGate();
 
-  // Single submit handler: covers both the truck-pick gate and the
-  // checklist gate. Listeners fire in registration order, so this one
-  // runs after the browser's own required-field validation (the
-  // checkboxes use `required`, so the browser will also block submit if
-  // any are unticked — this is belt-and-braces for browsers/JS that
-  // bypass that, and for programmatic submits).
+  // Single submit handler: covers the truck-pick gate.
+  // (The safety checklist gate is already handled by disabling the button).
   form.addEventListener('submit', function (e) {
     syncFromInput();
     if (!hiddenName.value) {
       e.preventDefault();
       alert('Please pick a truck from the list.');
       input.focus();
-      return;
-    }
-    if (!allChecked()) {
-      e.preventDefault();
-      alert('Please tick all three safety checklist items before assigning.');
-      if (checklistBox) checklistBox.scrollIntoView({ behavior: 'smooth' });
     }
   });
 

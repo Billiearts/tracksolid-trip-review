@@ -166,41 +166,45 @@ class DriverError(RuntimeError):
 
 # The three mandatory pre-assignment confirmations. Keys match the
 # checklist_* column suffixes on truck_assignments.
+# The four mandatory pre-assignment confirmations.
+# Format: (key, question_text, safe_answer)
 SAFETY_CHECKLIST_ITEMS = (
-    ("rested", "The driver confirmed he had enough rest."),
-    ("sober",  "The driver has not taken any drugs or alcohol."),
-    ("fit",    "The driver has confirmed nothing at home is bothering "
-               "them that would affect their driving."),
+    ("rested", "Have you had enough rest?", "yes"),
+    ("sober",  "Have you taken any drugs or alcohol that may affect your ability to operate safely?", "no"),
+    ("fit",    "Is there anything outside of work bothering you that will prevent you from driving the truck safely?", "no"),
+    ("protocols", "Do you agree to follow all safe driving protocols in operating the truck?", "yes"),
 )
 
-
 def _normalise_checklist(checklist: dict | None) -> dict:
-    """Coerce a submitted checklist into a strict {rested,sober,fit: bool}.
-
-    A missing key is a fail, never a pass.
-    """
+    """Coerce a submitted checklist into a strict dict of values."""
     checklist = checklist or {}
     out = {}
-    for key, _label in SAFETY_CHECKLIST_ITEMS:
+    for key, _label, _safe in SAFETY_CHECKLIST_ITEMS:
         raw = checklist.get(key)
-        if isinstance(raw, bool):
-            out[key] = raw
+        if isinstance(raw, str):
+            out[key] = raw.strip().lower()
         else:
-            out[key] = str(raw).strip().lower() in ("on", "true", "1", "yes")
+            out[key] = ""
     return out
 
 
 def _assert_checklist_complete(checklist: dict | None) -> dict:
-    """Raise DriverError if any required item was not ticked."""
+    """Raise DriverError if any required item is missing or unsafe."""
     normalised = _normalise_checklist(checklist)
-    missing = [label for key, label in SAFETY_CHECKLIST_ITEMS
-               if not normalised[key]]
-    if missing:
-        raise DriverError(
-            "Safety checklist incomplete. Confirm with the driver: "
-            + " ".join(missing)
-        )
+    errors = []
+    
+    for key, label, safe_answer in SAFETY_CHECKLIST_ITEMS:
+        answer = normalised[key]
+        if not answer:
+            errors.append(f"Missing answer for: '{label}'")
+        elif answer != safe_answer:
+            errors.append(f"Unsafe answer provided for: '{label}'")
+
+    if errors:
+        raise DriverError("Safety checklist failed: " + " | ".join(errors))
     return normalised
+
+
 
 
 # ---------------------------------------------------------------------------
@@ -1026,15 +1030,16 @@ def assign_driver(driver_id, truck_id, notes, created_by,
     # 4. Resolve IMEI server-side (never trust the browser)
     imei = _resolve_imei_for_truck(truck_id) or _resolve_imei_fallback(truck_id)
 
-    # 5. Build payload — now includes the checklist evidence.
+    # 5. Build payload. We map the Yes/No answers back to the boolean DB columns.
     payload = {
         "driver_id": driver_id,
         "truck_id":  truck_id,
         "imei":      imei,
         "notes":     notes,
-        "checklist_rested":       checklist_norm["rested"],
-        "checklist_sober":        checklist_norm["sober"],
-        "checklist_fit":          checklist_norm["fit"],
+        # For "rested", safe is "yes". For "sober" and "fit", safe is "no".
+        "checklist_rested":       (checklist_norm["rested"] == "yes"),
+        "checklist_sober":        (checklist_norm["sober"] == "no"),
+        "checklist_fit":          (checklist_norm["fit"] == "no"),
         "checklist_completed_at": datetime.now(timezone.utc).isoformat(),
     }
     actor = created_by.strip() if isinstance(created_by, str) else None
