@@ -68,7 +68,7 @@
       <button type="button" onclick="toggleSort()" class="btn-edit" id="sort-btn">
         Sort: Default
       </button>
-      <button type="button" onclick="fetchLiveLevels()" class="btn-download" id="refresh-btn">
+      <button type="button" onclick="refreshLiveLevels()" class="btn-download" id="refresh-btn">
         Refresh
       </button>
     </div>
@@ -76,6 +76,7 @@
 
   {% if can_edit %}
   <form method="post" action="{{ url_for('fuel.settings') }}">
+    <!-- Global Settings & Table (Same as before) -->
     <div style="background: #f9fbfd; border: 1px solid #d7dbe0; border-radius: 6px; padding: 1rem; margin-bottom: 1.5rem;">
       <h3 style="font-size:0.95rem; margin:0 0 1rem;">Global Defaults</h3>
       <div style="display:flex; gap: 2rem; align-items: flex-start; flex-wrap: wrap;">
@@ -158,6 +159,7 @@
     </div>
   </form>
   {% else %}
+    <!-- Read-only Table (Same as before) -->
     <div class="table-scroll">
       <table class="admin-table fuel-table" id="fuel-table">
         <thead>
@@ -186,8 +188,9 @@
 <script>
 let currentSort = 'default';
 
+// On load, fetch from the fast DB endpoint
 document.addEventListener("DOMContentLoaded", function() {
-  fetchLiveLevels();
+  fetchStoredLevels();
 });
 
 function toggleSort() {
@@ -206,16 +209,18 @@ function toggleSort() {
 
 function applySort() {
   const tbody = document.querySelector('#fuel-table tbody');
+  if (!tbody) return;
+  
   const rows = Array.from(tbody.querySelectorAll('tr'));
   
   rows.sort((a, b) => {
     if (currentSort === 'default') {
       return parseInt(a.dataset.defaultIndex) - parseInt(b.dataset.defaultIndex);
     }
+    
     const fuelA = parseFloat(a.dataset.currentFuel);
     const fuelB = parseFloat(b.dataset.currentFuel);
     
-    // Treat 'NaN' (No Data) as 9999 so it goes to the end
     const safeA = isNaN(fuelA) ? 9999 : fuelA;
     const safeB = isNaN(fuelB) ? 9999 : fuelB;
     
@@ -224,20 +229,9 @@ function applySort() {
   rows.forEach(row => tbody.appendChild(row));
 }
 
-async function fetchLiveLevels() {
-  const btn = document.getElementById('refresh-btn');
-  const originalText = btn.textContent;
-  btn.textContent = 'Refreshing...';
-  btn.disabled = true;
-
-  try {
-    const resp = await fetch("{{ url_for('fuel.api_levels') }}");
-    if (!resp.ok) throw new Error("Failed to fetch");
-    const data = await resp.json();
-    
+function updateTable(data) {
     const rows = document.querySelectorAll('.fuel-row');
     
-    // Create a dictionary of levels mapped by IMEI for fast lookup
     const levelsMap = {};
     if (data.levels && Array.isArray(data.levels)) {
         data.levels.forEach(l => { 
@@ -249,37 +243,44 @@ async function fetchLiveLevels() {
       const imei = row.dataset.imei;
       const low = parseFloat(row.dataset.low);
       const crit = parseFloat(row.dataset.critical);
+      
       const fuelCell = row.querySelector('.current-fuel');
       const statusCell = row.querySelector('.fuel-status');
       const updatedCell = row.querySelector('.last-updated');
       
+      if (!fuelCell || !statusCell) return;
+
       const dbData = levelsMap[imei];
-      
-      // Reset classes
       row.classList.remove('row-low', 'row-critical');
       
-      // If no data exists in the DB yet for this truck
       if (!dbData || dbData.fuel_liters === null || dbData.fuel_liters === undefined) {
         fuelCell.textContent = '—';
-        row.dataset.currentFuel = ''; // Empty string for sorting
+        row.dataset.currentFuel = ''; 
         statusCell.innerHTML = '<span class="fuel-badge fuel-unknown">Waiting...</span>';
-        updatedCell.textContent = 'Never';
+        if (updatedCell) updatedCell.textContent = 'Never';
       } else {
         const level = parseFloat(dbData.fuel_liters);
         fuelCell.textContent = level.toFixed(1) + ' L';
         row.dataset.currentFuel = level;
         
-        // Format timestamp safely
-        if (dbData.last_updated) {
-            try {
-                const d = new Date(dbData.last_updated);
-                updatedCell.textContent = d.toLocaleString();
-            } catch(e) {
-                updatedCell.textContent = dbData.last_updated;
+        if (updatedCell) {
+            if (dbData.last_updated) {
+                try {
+                    const dateStr = String(dbData.last_updated);
+                    const d = new Date(dateStr);
+                    if (!isNaN(d.getTime())) {
+                        updatedCell.textContent = d.toLocaleString();
+                    } else {
+                        updatedCell.textContent = dateStr;
+                    }
+                } catch(e) {
+                    updatedCell.textContent = dbData.last_updated;
+                }
+            } else {
+                updatedCell.textContent = '—';
             }
         }
         
-        // Determine Status Badge
         let badgeClass = 'fuel-ok';
         let label = 'OK';
         
@@ -295,11 +296,35 @@ async function fetchLiveLevels() {
         statusCell.innerHTML = `<span class="fuel-badge ${badgeClass}">${label}</span>`;
       }
     });
-    
     applySort();
+}
+
+async function fetchStoredLevels() {
+  try {
+    const resp = await fetch("{{ url_for('fuel.api_levels') }}");
+    if (!resp.ok) throw new Error("Failed to fetch");
+    const data = await resp.json();
+    updateTable(data);
   } catch (err) {
-    console.error("Error:", err);
-    alert("Error fetching fuel levels from the database.");
+    console.error("Fetch Error:", err);
+  }
+}
+
+async function refreshLiveLevels() {
+  const btn = document.getElementById('refresh-btn');
+  const originalText = btn.textContent;
+  btn.textContent = 'Fetching from API (Wait ~10s)...';
+  btn.disabled = true;
+
+  try {
+    // This hits the heavy endpoint that fetches from Tracksolid
+    const resp = await fetch("{{ url_for('fuel.api_refresh') }}", { method: 'POST' });
+    if (!resp.ok) throw new Error("Failed to fetch from API");
+    const data = await resp.json();
+    updateTable(data);
+  } catch (err) {
+    console.error("Refresh Error:", err);
+    alert("Error fetching fuel levels from Tracksolid. The API may be rate-limited.");
   } finally {
     btn.textContent = originalText;
     btn.disabled = false;

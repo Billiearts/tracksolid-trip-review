@@ -3,6 +3,7 @@ blueprints/fuel.py — Fuel level dashboard, thresholds, and notifications.
 """
 from __future__ import annotations
 import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from flask import (
     Blueprint, render_template, request, redirect, url_for, flash, jsonify, session, abort
 )
@@ -77,10 +78,10 @@ def index():
 @bp.route("/api/levels")
 @login_required
 def api_levels():
+    """Fast load - just reads from DB. No API calls."""
     if not _can_view():
         return jsonify({"error": "Unauthorized"}), 403
 
-    # NO API CALLS. Just read from the DB.
     stored_levels = fuel_svc.get_stored_fuel_levels()
     
     results = []
@@ -91,6 +92,49 @@ def api_levels():
             "fuel_liters": data["fuel_liters"],
             "last_updated": data["last_updated"]
         })
+        
+    return jsonify({"levels": results})
+
+@bp.route("/api/refresh", methods=["POST"])
+@login_required
+def api_refresh():
+    """Heavy load - fetches all fuel levels from Tracksolid and saves to DB."""
+    if not _can_view():
+        return jsonify({"error": "Unauthorized"}), 403
+
+    devices = devices_svc.get_devices_cached_only() or []
+    
+    trucks_to_fetch = []
+    for d in devices:
+        name = (d.get("deviceName") or "").strip()
+        imei = (d.get("imei") or "").strip()
+        if not name or not imei:
+            continue
+        try:
+            cat = devices_svc.classify_device(name)
+        except Exception:
+            cat = "regular"
+        if cat == "regular":
+            trucks_to_fetch.append({"name": name, "imei": imei})
+    
+    def _fetch_and_save(truck):
+        level = fuel_svc.get_live_fuel_level(truck["imei"])
+        if level is not None:
+            fuel_svc.save_fuel_state(truck["imei"], truck["name"], level)
+        return {
+            "truck_id": truck["name"],
+            "imei": truck["imei"],
+            "fuel_liters": level if level is not None else -1
+        }
+
+    results = []
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        futures = {pool.submit(_fetch_and_save, t): t for t in trucks_to_fetch}
+        for future in as_completed(futures):
+            try:
+                results.append(future.result())
+            except Exception as exc:
+                log.error("Failed to fetch fuel in thread: %s", exc)
         
     return jsonify({"levels": results})
 
