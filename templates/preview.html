@@ -1238,6 +1238,10 @@
         const JOB_ID = {{ (job_id or '') | tojson }};
         const ITEM_ID = {{ (item_id or '') | tojson }};
 
+        let store = {};
+        try { store = JSON.parse(localStorage.getItem(PREVIEW_KEY) || '{}'); }
+        catch (e) { store = {}; }
+
         // Debounced server-save. The localStorage write is instant;
         // this mirrors it to report_job_items.manual_json so bulk
         // exports (which run server-side from preview_job.html) can

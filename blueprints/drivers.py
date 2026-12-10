@@ -1049,4 +1049,8 @@ def _truck_summary(trips: list[dict]) -> str:
         return ""
     if len(trucks) == 1:
         return trucks[0]
-    return f"{len(trucks)} trucks"
+    # Cap the inline list so a driver with 10+ trucks doesn't blow up
+    # the header line. Beyond 4, fall back to the count.
+    if len(trucks) <= 4:
+        return ", ".join(trucks)
+    return f"{len(trucks)} trucks ({trucks[0]} +{len(trucks) - 1} more)"

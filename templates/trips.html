@@ -243,6 +243,7 @@
                   <tr>
                     <th style="width: 40px;"></th>
                     <th style="width: 40px;">#</th>
+                    {% if group_by == 'driver' %}<th>Truck</th>{% endif %}
                     <th>Start</th>
                     <th>End</th>
                     <th>Duration</th>
@@ -262,6 +263,7 @@
                                value="{{ loop.index0 }}">
                       </td>
                       <td>{{ loop.index }}</td>
+                      {% if group_by == 'driver' %}<td style="white-space:nowrap;">{{ t.truck }}</td>{% endif %}
                       <td style="text-align: left;">{{ t.start.strftime('%Y-%m-%d %H:%M:%S') }}</td>
                       <td style="text-align: left;">{{ t.end.strftime('%Y-%m-%d %H:%M:%S') }}</td>
                       <td>{{ t.duration_s | fmt_duration }}</td>
