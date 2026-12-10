@@ -583,7 +583,7 @@ def assign(driver_id):
     audit.record(
         "driver.assign",
         target=driver["full_name"],
-        detail=audit_detail + " [safety checklist: rested/sober/fit confirmed]",
+        detail=audit_detail + " [safety checklist: rested/sober/fit/protocols confirmed]",
         meta={
             "driver_id": driver_id,
             "assignment_id": a["id"],
@@ -1025,10 +1025,13 @@ def _trip_in_windows(trip_start, windows: list[tuple], trip_end=None) -> bool:
         return False
 
     from datetime import timedelta
-    # Allow a 36-hour grace period. If a driver was assigned mid-trip,
-    # the trip_end will be very close to the assignment start. We
-    # consider the trip "theirs" if they held the truck while it finished.
-    grace = timedelta(hours=36)
+    # Allow a 2-hour grace period for clock skew between the assignment
+    # release time and the trip end. The old value was 36 h, which
+    # credited a driver with another driver's trip if their previous
+    # assignment happened to end a day and a half before. The
+    # annotate_trips_with_drivers filter (existing_id != r["id"]) is
+    # the real guard; this is defence-in-depth.
+    grace = timedelta(hours=2)
 
     for s, e in windows:
         if s is None:

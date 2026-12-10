@@ -61,6 +61,10 @@ _STATUS_CACHE_TTL = 2.0
 _status_cache: dict = {"value": None, "expires_at": 0.0}
 _status_cache_lock = Lock()
 
+# Tracks which window we last logged the "expired" message for, so
+# status() (called on every /api/usage poll) doesn't spam the log.
+_last_expiry_log_window = None
+
 # Cheap local flag so `is_rate_limited()` doesn't hit the DB. Kept in
 # sync with the DB via `status()` and `note_rate_limited()`.
 _limited_flag: dict = {"value": False}
@@ -180,11 +184,6 @@ def note_rate_limited(message: str = "") -> None:
         log.warning("note_rate_limited failed: %s", exc)
 
 
-def note_call_success() -> None:
-    """Backward-compat alias. Use note_call(method, ok=True) instead."""
-    note_call("(unknown)", ok=True)
-
-
 def clear() -> None:
     """Clear the rate-limit flag (does NOT reset counters)."""
     with _limited_flag_lock:
@@ -262,9 +261,15 @@ def status() -> dict:
         # at exactly the 24 h mark — wiping counts mid-use. Rollover now
         # only happens on the next successful call, inside note_call().
         if reset_at is not None and now >= reset_at:
-            # Report the pending reset without mutating the DB.
-            log.info("api_usage window expired at %s; will reset on next "
-                     "successful call", reset_at.isoformat())
+            # Report the pending reset without mutating the DB. Log
+            # once per window — this branch fires on every poll (30s
+            # per tab per worker) and the log was drowning everything
+            # else out.
+            global _last_expiry_log_window
+            if _last_expiry_log_window != window_started:
+                log.info("api_usage window expired at %s; will reset on "
+                         "next successful call", reset_at.isoformat())
+                _last_expiry_log_window = window_started
 
         # --- 3. Read counters ---
         counters = (client.table("api_usage_counters")

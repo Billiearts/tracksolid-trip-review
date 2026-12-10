@@ -219,18 +219,59 @@ def get_full(report_id: str) -> dict | None:
 # ---------------------------------------------------------------------------
 
 def sweep_stale(minutes: int = 10) -> int:
+    """Mark genuinely stuck reports as failed.
+
+    A report is 'stuck' if:
+      * status='queued'  and queued_at < cutoff  (never started), OR
+      * status='running' and started_at < cutoff (started, then died).
+
+    Previously this used queued_at for both. A bulk export that had
+    been running for 11 minutes but was only queued 12 minutes ago
+    got swept — even though its worker was still writing the file.
+    The worker then called mark_done on a row that was already
+    'failed', hiding the Download button on a successfully-written
+    workbook. Using started_at for the running case fixes it.
+    """
     from datetime import timedelta
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
     client = admin_client()
-    resp = (
-        client.table("reports")
-        .update({
-            "status":      "failed",
-            "finished_at": datetime.now(timezone.utc).isoformat(),
-            "error":       "Job interrupted (server restart or crash).",
-        })
-        .in_("status", ["queued", "running"])
-        .lt("queued_at", cutoff)
-        .execute()
-    )
-    return len(resp.data or [])
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    error_msg = "Job interrupted (server restart or crash)."
+    total = 0
+
+    # Queued rows: never started. Use queued_at as the age.
+    try:
+        resp_q = (
+            client.table("reports")
+            .update({
+                "status":      "failed",
+                "finished_at": now_iso,
+                "error":       error_msg,
+            })
+            .eq("status", "queued")
+            .lt("queued_at", cutoff)
+            .execute()
+        )
+        total += len(resp_q.data or [])
+    except Exception as exc:
+        log.warning("sweep_stale: queued sweep failed: %s", exc)
+
+    # Running rows: started, then died. Use started_at as the age.
+    try:
+        resp_r = (
+            client.table("reports")
+            .update({
+                "status":      "failed",
+                "finished_at": now_iso,
+                "error":       error_msg,
+            })
+            .eq("status", "running")
+            .lt("started_at", cutoff)
+            .execute()
+        )
+        total += len(resp_r.data or [])
+    except Exception as exc:
+        log.warning("sweep_stale: running sweep failed: %s", exc)
+
+    return total

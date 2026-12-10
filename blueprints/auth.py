@@ -43,6 +43,8 @@ _FORGOT_IP_LIMIT   = 5
 _WINDOW_SECONDS    = 15 * 60
 
 _rate_windows: dict[str, list[float]] = {}
+_rate_sweep_counter: int = 0
+_RATE_SWEEP_EVERY = 100   # sweep the dict on every Nth call
 
 
 def _client_ip() -> str:
@@ -56,8 +58,22 @@ def _client_ip() -> str:
 
 
 def _rate_ok(bucket: str, limit: int) -> bool:
+    global _rate_sweep_counter
+
     now = _t.monotonic()
     cutoff = now - _WINDOW_SECONDS
+
+    # Periodic sweep: drop buckets whose every timestamp is outside
+    # the window. Without this, a busy login endpoint accumulates
+    # one bucket per (ip, email) pair forever.
+    _rate_sweep_counter += 1
+    if _rate_sweep_counter >= _RATE_SWEEP_EVERY:
+        _rate_sweep_counter = 0
+        stale = [k for k, ts in _rate_windows.items()
+                 if not any(t > cutoff for t in ts)]
+        for k in stale:
+            _rate_windows.pop(k, None)
+
     win = [t for t in _rate_windows.get(bucket, []) if t > cutoff]
     if len(win) >= limit:
         _rate_windows[bucket] = win
@@ -70,6 +86,7 @@ def _rate_ok(bucket: str, limit: int) -> bool:
 def _too_many(bucket: str, target: str = "") -> None:
     audit.record(
         "auth.rate_limited", target=target, detail=f"bucket={bucket}",
+        severity="warning",
         outcome="failure", meta={"bucket": bucket, "ip": _client_ip()},
     )
     abort(429, description="Too many attempts. Try again in a few minutes.")

@@ -210,6 +210,21 @@ def _run_preview_job(job: dict) -> None:
                     log.warning("rate limit hit mid-job %s: %s", job_id, exc)
                     for f in futures:
                         f.cancel()
+                    # Mark every still-queued/running item as failed so
+                    # the preview page doesn't show a perpetual spinner.
+                    # Without this they stay 'running' until the next
+                    # worker restart requeues them.
+                    try:
+                        stuck = report_jobs.get_job_items(
+                            job_id, statuses=["queued", "running"]
+                        )
+                        for it in stuck:
+                            report_jobs.mark_item_failed(
+                                it["id"],
+                                "rate limited (Tracksolid Pro quota exhausted)",
+                            )
+                    except Exception:
+                        log.exception("could not mark stuck items failed")
                     report_jobs.mark_job_failed(
                         job_id,
                         "Tracksolid Pro daily API limit reached mid-job. "

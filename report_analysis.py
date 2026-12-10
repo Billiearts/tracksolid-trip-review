@@ -293,6 +293,7 @@ def find_trips(imei: str, begin: datetime, end: datetime) -> list[dict]:
 _track_cache: dict = {}
 _track_cache_lock = threading.Lock()
 _TRACK_CACHE_TTL = 900
+_TRACK_CACHE_MAX = 500
 
 _track_chunk_cache: dict = {}
 _track_chunk_cache_lock = threading.Lock()
@@ -315,6 +316,10 @@ def _track_cache_get(key):
 def _track_cache_put(key, points):
     with _track_cache_lock:
         _track_cache[key] = (time.time() + _TRACK_CACHE_TTL, points)
+        # LRU by insertion order, same pattern as _track_chunk_cache.
+        while len(_track_cache) > _TRACK_CACHE_MAX:
+            oldest = next(iter(_track_cache))
+            _track_cache.pop(oldest, None)
 
 
 def _chunk_cache_get(key):
@@ -511,8 +516,22 @@ def _merge_stop_intervals(parking_intervals: list[dict],
             continue
         out.append(t)
 
-    out.sort(key=lambda x: x["start"])
-    return out
+    # The parking API can return overlapping rows (it does on some
+    # firmware when a stop spans a geofence boundary). Keep the
+    # longest of each overlapping pair, since the extra row is
+    # usually a fragment of the same real stop.
+    out.sort(key=lambda x: (x["start"], -x["seconds"]))
+    merged: list[dict] = []
+    for it in out:
+        if merged and it["start"] < merged[-1]["end"]:
+            last = merged[-1]
+            if it["seconds"] > last["seconds"]:
+                merged[-1] = it
+            # else: drop this fragment
+            continue
+        merged.append(it)
+    merged.sort(key=lambda x: x["start"])
+    return merged
 
 
 def summarise_stops(track: list[dict],

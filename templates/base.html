@@ -976,57 +976,33 @@
       window.addEventListener('pageshow', function () { overlay.hidden = true; });
     })();
 
-    // ---------------- rate-limit banner ----------------
+    // ---------------- rate-limit modal ----------------
     //
-    // The banner is informational only. Polling every 10 s per tab was
-    // competing with real page loads for the single gthread worker on
-    // Render's free tier — especially on the live page, where every open
-    // tab was already polling /live/api/fleet and /live/api/heartbeat. 30 s
-    // is more than fresh enough for a banner; the modal is shown once per
-    // rate-limit event anyway (via sessionStorage), so the interval change
-    // does not delay the user-visible warning.
+    // Poll /api/status every 30 s. When the Tracksolid quota is
+    // exhausted, show the modal once per limited_at value (tracked
+    // in sessionStorage so a page refresh doesn't re-pop it).
+    //
+    // The old code also tried to drive a banner element that
+    // (#ratelimit-banner) was never rendered in the template, so the
+    // entire closure bailed on `if (!banner || !modal)` and the modal
+    // never fired either. The banner is redundant with the usage pill
+    // in the topbar, so it's gone — the modal is the user-visible
+    // warning.
     (function () {
-      const banner     = document.getElementById('ratelimit-banner');
-      const bannerText = document.getElementById('ratelimit-banner-text');
-      const closeBtn   = document.getElementById('ratelimit-banner-close');
       const modal      = document.getElementById('ratelimit-modal');
       const modalText  = document.getElementById('ratelimit-modal-text');
-      if (!banner || !modal) return;
+      if (!modal || !modalText) return;
 
-      const DISMISS_KEY = 'ratelimit-banner-dismissed-at';
       const POLL_MS = 30000;
-
-      function isDismissed(limitedAt) {
-        return limitedAt && sessionStorage.getItem(DISMISS_KEY) === limitedAt;
-      }
-      function dismiss(limitedAt) {
-        if (limitedAt) sessionStorage.setItem(DISMISS_KEY, limitedAt);
-        banner.hidden = true;
-      }
-      if (closeBtn) {
-        closeBtn.addEventListener('click', function () {
-          dismiss(banner.dataset.limitedAt || '');
-        });
-      }
 
       function apply(state) {
         if (!state.rate_limited) {
-          banner.hidden = true;
-          banner.dataset.limitedAt = '';
-          if (state.last_clear) sessionStorage.removeItem(DISMISS_KEY);
+          if (state.last_clear) {
+            sessionStorage.removeItem('ratelimit-modal-seen');
+          }
           return;
         }
         const limitedAt = state.limited_at || '';
-        banner.dataset.limitedAt = limitedAt;
-        if (isDismissed(limitedAt)) {
-          banner.hidden = true;
-        } else {
-          banner.hidden = false;
-          bannerText.innerHTML =
-            '<strong>Tracksolid Pro daily API limit reached.</strong> ' +
-            'Resets at ' + state.resets_at + ' UTC. ' +
-            'Reports generated before then may be incomplete.';
-        }
         const seen = sessionStorage.getItem('ratelimit-modal-seen') || '';
         if (limitedAt && limitedAt !== seen) {
           modalText.textContent =
@@ -1041,7 +1017,7 @@
 
       async function poll() {
         try {
-          const r = await fetch('/api/status');
+          const r = await fetch('/api/usage');
           if (!r.ok) return;
           apply(await r.json());
         } catch (e) { /* ignore */ }

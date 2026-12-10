@@ -129,9 +129,7 @@ def _csrf_origin_guard():
     if request.path.startswith("/webhook/"):
         return None
     # ----------------------
-    if request.endpoint in ("auth.login", "auth.register",
-                            "auth.forgot_password", "auth.reset_password"):
-        pass
+
     origin = request.headers.get("Origin") or ""
     referer = request.headers.get("Referer") or ""
     source = origin or referer
@@ -330,11 +328,17 @@ def _resolve_report_driver(computed: dict, manual: dict | None) -> tuple[str | N
     Order of precedence:
       1. Manual override, locked to this report (admin picked from the
          driver list). Stored in manual_json with
-         `driver_override_locked: true`.
-      2. Assignment resolved from `truck_assignments` at the trip's start.
-         This is the "auto" driver — it starts from when the driver feature
-         was added, so reports predating it fall through to (3).
+         `driver_override_locked: true`. The admin's explicit choice
+         survives re-resolution.
+      2. Assignment resolved from `truck_assignments` at the trip's
+         start. Re-resolved on every export — not trusted from
+         `computed["driver_id"]` — so a renamed or re-assigned driver
+         gets the current name, not a stale snapshot.
       3. Tracksolid's `driverName` from the device record (legacy).
+
+    The re-resolution in step 2 costs one Supabase query per export.
+    That's deliberate: a one-time admin override that isn't locked
+    should not persist a stale name into every subsequent export.
     """
     manual = manual or {}
 
@@ -592,24 +596,7 @@ def _safe_find_trips(imei, begin, end):
     return find_trips(imei, begin, end)
 
 
-def _safe_compute_report(trip, include_history, alarms=None):
-    if is_rate_limited():
-        raise RateLimitExceeded("rate limited (short-circuit before call)")
-    t_start = datetime.strptime(
-        trip["start"], "%Y-%m-%d %H:%M:%S"
-    ).replace(tzinfo=timezone.utc)
-    t_end = datetime.strptime(
-        trip["end"], "%Y-%m-%d %H:%M:%S"
-    ).replace(tzinfo=timezone.utc)
-    return compute_report(
-        imei=trip["imei"],
-        truck_id=trip["truck"],
-        driver_name=trip.get("driver") or "",
-        driver_id=trip.get("driver_id"),
-        begin=t_start, end=t_end,
-        include_history=include_history,
-        alarms=alarms,
-    )
+
 
 
 def _run_preview_single(preview_id, trip, include_history):
@@ -674,7 +661,15 @@ def _run_export(job_id, computed, out_path, manual):
             out_path.name,
         )
 
-    jobs.mark_done(job_id, filesize_bytes=size)
+    # Guard against a swept row. If a restart ran sweep_stale() while
+    # this export was still writing, the row is now 'failed' — but the
+    # file is on disk and downloadable. Re-mark it 'done' so the UI
+    # shows the Download button. mark_done is idempotent.
+    try:
+        jobs.mark_done(job_id, filesize_bytes=size)
+    except Exception:
+        log.exception("mark_done failed for %s (file exists at %s)",
+                      job_id, out_path)
 
     try:
         reports_repo.save_computed(job_id, _to_jsonable(computed))
@@ -723,7 +718,11 @@ def _run_bulk_export(job_id, reports, out_path, per_trip_manual,
     else:
         log.error("bulk report %s NOT mirrored to storage.", out_path.name)
 
-    jobs.mark_done(job_id, filesize_bytes=size)
+    try:
+        jobs.mark_done(job_id, filesize_bytes=size)
+    except Exception:
+        log.exception("mark_done failed for bulk %s (file exists at %s)",
+                      job_id, out_path)
 
     try:
         reports_repo.save_computed(job_id, _to_jsonable(list(reports)))
@@ -1704,6 +1703,7 @@ def reports():
     return render_template(
         "reports.html",
         result=result,
+        jobs=page_rows,        # ← what the Jinja loop actually iterates
         filters=filters,
         is_admin=is_admin,
     )

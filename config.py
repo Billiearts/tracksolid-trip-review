@@ -53,10 +53,17 @@ REGISTRATION_INVITE_CODE = os.environ.get("REGISTRATION_INVITE_CODE", "").strip(
 # --- Primary super-admin ---
 # Overridable via env so you can rotate the protected account without a
 # code deploy.
-PRIMARY_SUPER_ADMIN_EMAIL = os.environ.get(
-    "PRIMARY_SUPER_ADMIN_EMAIL",
-    "williamokyere360@gmail.com",
-).strip().lower()
+_primary_email_env = os.environ.get("PRIMARY_SUPER_ADMIN_EMAIL", "").strip()
+if _primary_email_env:
+    PRIMARY_SUPER_ADMIN_EMAIL = _primary_email_env.lower()
+else:
+    PRIMARY_SUPER_ADMIN_EMAIL = "williamokyere360@gmail.com"
+    import warnings as _warnings
+    _warnings.warn(
+        "PRIMARY_SUPER_ADMIN_EMAIL is not set; falling back to a "
+        "hardcoded default. Set it in .env before deploying.",
+        RuntimeWarning,
+    )
 
 # --- Supabase ---
 SUPABASE_URL              = _require("SUPABASE_URL")

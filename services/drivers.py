@@ -117,12 +117,17 @@ _FENCE_LOOKBACK_HOURS = 72
 # ---------------------------------------------------------------------------
 
 class _RequestCache:
-    """Tiny per-call memo cache.
+    """Process-wide memo cache for assignment rows and driver names.
 
-    Flask creates a fresh request context per request; we key off
-    `flask.g` when available so the cache lives exactly as long as the
-    request. Outside Flask (CLI / worker) the cache just lives for the
-    duration of the call chain that created it.
+    This is *not* request-scoped by itself. Flask's request context
+    does not clear it — `blueprints/drivers.py` has a
+    `@bp.before_app_request` hook that calls `_RequestCache.clear()`
+    at the start of every request, which is what scopes it. Without
+    that hook, cached rows from one user's search would leak into
+    the next user's search on the same worker thread.
+
+    Outside Flask (CLI / worker scripts), the cache lives until the
+    process ends or something explicitly calls `clear()`.
     """
 
     _assignments: dict[str, list[dict]] = {}
@@ -415,6 +420,7 @@ def _row_to_assignment(row: dict) -> dict:
         "checklist_rested":        bool(row.get("checklist_rested")),
         "checklist_sober":         bool(row.get("checklist_sober")),
         "checklist_fit":           bool(row.get("checklist_fit")),
+        "checklist_protocols":     bool(row.get("checklist_protocols")),
         "checklist_completed_at":  _parse_dt(row.get("checklist_completed_at")),
         "checklist_completed_by":  row.get("checklist_completed_by"),
     }
@@ -641,7 +647,7 @@ def soft_delete_driver(driver_id: str) -> None:
 _ASSIGNMENT_SELECT = (
     "id,driver_id,imei,truck_id,assigned_at,released_at,"
     "released_reason,released_by,notes,created_by,"
-    "checklist_rested,checklist_sober,checklist_fit,"
+    "checklist_rested,checklist_sober,checklist_fit,checklist_protocols,"
     "checklist_completed_at,checklist_completed_by,"
     "creator:created_by(email,full_name),"
     "releaser:released_by(email,full_name)"
@@ -1037,9 +1043,11 @@ def assign_driver(driver_id, truck_id, notes, created_by,
         "imei":      imei,
         "notes":     notes,
         # For "rested", safe is "yes". For "sober" and "fit", safe is "no".
+        # For "protocols", safe is "yes".
         "checklist_rested":       (checklist_norm["rested"] == "yes"),
         "checklist_sober":        (checklist_norm["sober"] == "no"),
         "checklist_fit":          (checklist_norm["fit"] == "no"),
+        "checklist_protocols":    (checklist_norm["protocols"] == "yes"),
         "checklist_completed_at": datetime.now(timezone.utc).isoformat(),
     }
     actor = created_by.strip() if isinstance(created_by, str) else None
