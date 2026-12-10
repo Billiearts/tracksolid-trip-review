@@ -287,6 +287,7 @@ def _collect_manual_from_form():
     officer_sig = (request.form.get("meta_officer_signature") or "").strip()
 
     raw = {
+        "waybill_no":         (request.form.get("meta_waybill_no")         or "").strip(),
         "out_of_fuel":        (request.form.get("meta_out_of_fuel")        or "").strip(),
         "accidents":          (request.form.get("meta_accidents")          or "").strip(),
         "tyres_damaged":      (request.form.get("meta_tyres")              or "").strip(),
@@ -495,6 +496,7 @@ def _normalise_submitted_manual(raw: dict) -> dict:
     out: dict = {}
     mapping = {
         "meta_driver_name":        "driver_name",
+        "meta_waybill_no":         "waybill_no",
         "meta_out_of_fuel":        "out_of_fuel",
         "meta_accidents":          "accidents",
         "meta_tyres":              "tyres_damaged",

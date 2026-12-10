@@ -422,6 +422,7 @@ def fill_sheet(ws, *, truck_id, driver_name, trip_start, trip_end,
         ("Report Generated", datetime.now(timezone.utc).strftime(FMT_DT)),
         ("Trip Start Date/Time", trip_start.strftime(FMT_DT) if trip_start else None),
         ("Trip End Date/Time",   trip_end.strftime(FMT_DT) if trip_end else None),
+        ("Waybill No",           _blank_to_none(manual.get("waybill_no"))),
         ("Trck ID",              truck_id),
     ):
         if value is None:

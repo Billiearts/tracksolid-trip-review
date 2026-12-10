@@ -666,6 +666,12 @@
               {% endif %}
             </div>
             <div class="field">
+              <label for="meta_waybill_no">Waybill No</label>
+              <input type="text" id="meta_waybill_no" name="meta_waybill_no"
+                     value="{{ m.waybill_no or '' }}"
+                     placeholder="e.g. HLG-123456789">
+            </div>
+            <div class="field">
               <label for="meta_out_of_fuel">Out of fuel event</label>
               <input type="text" id="meta_out_of_fuel" name="meta_out_of_fuel"
                      value="{{ m.out_of_fuel or '' }}"
@@ -815,6 +821,11 @@
                   for this export only.
                 </p>
               {% endif %}
+            </div>
+            <div class="field">
+              <label for="meta_waybill_no">Waybill No</label>
+              <input type="text" id="meta_waybill_no" name="meta_waybill_no"
+                     placeholder="e.g. HLG-123456789">
             </div>
             <div class="field">
               <label for="meta_out_of_fuel">Out of fuel event</label>
