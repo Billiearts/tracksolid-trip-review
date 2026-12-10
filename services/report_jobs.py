@@ -102,6 +102,7 @@ def _row_to_item(row: dict) -> dict:
         "error":       row.get("error"),
         "computed":    _from_jsonable(raw_computed)
                        if raw_computed is not None else None,
+        "manual":      row.get("manual_json") or {},
         "attempts":    int(row.get("attempts") or 0),
         "started_at":  _parse_ts(row.get("started_at")),
         "finished_at": _parse_ts(row.get("finished_at")),
@@ -110,7 +111,7 @@ def _row_to_item(row: dict) -> dict:
 
 _ITEM_COLUMNS = (
     "id,job_id,imei,truck_id,driver_id,driver_name,trip_start,trip_end,"
-    "status,error,attempts,started_at,finished_at,computed_json"
+    "status,error,attempts,started_at,finished_at,computed_json,manual_json"
 )
 
 
@@ -366,6 +367,64 @@ def mark_item_failed(item_id: str, error: str) -> None:
         "finished_at": _now_iso(),
         "error":       error[:2000],
     }).eq("id", item_id).execute()
+
+
+def save_item_manual(job_id: str, item_id: str, manual: dict) -> bool:
+    """Persist one trip's manual fields (waybill, signatures, stats).
+
+    Called from the preview page on every (debounced) field edit so
+    the server has the data when the user clicks "Export all". Without
+    this, bulk exports had no per-trip manual data at all: the
+    reports-row `manual_json` only carries export-level metadata, so
+    every bulk sheet came out with blank waybills, signatures, and
+    stats.
+
+    Returns True if the row was updated, False otherwise.
+    """
+    if not job_id or not item_id:
+        return False
+    if not isinstance(manual, dict):
+        return False
+
+    client = admin_client()
+    try:
+        resp = (client.table("report_job_items")
+                .update({"manual_json": _to_jsonable(manual)})
+                .eq("id", item_id)
+                .eq("job_id", job_id)
+                .execute())
+    except Exception:
+        log.exception("save_item_manual failed for job=%s item=%s",
+                      job_id, item_id)
+        return False
+
+    return bool(resp.data)
+
+
+def get_all_item_manual(job_id: str) -> dict[str, dict]:
+    """Return {item_id: manual_dict} for every done item in a job.
+
+    Used by the bulk-export path to build `per_trip_manual`. Empty
+    dict values are skipped so sheets with no edits stay blank.
+    """
+    if not job_id:
+        return {}
+    client = admin_client()
+    try:
+        resp = (client.table("report_job_items")
+                .select("id,manual_json")
+                .eq("job_id", job_id)
+                .execute())
+    except Exception:
+        log.exception("get_all_item_manual failed for %s", job_id)
+        return {}
+
+    out: dict[str, dict] = {}
+    for row in (resp.data or []):
+        m = row.get("manual_json") or {}
+        if isinstance(m, dict) and m:
+            out[row["id"]] = m
+    return out
 
 
 def requeue_failed_items(job_id: str) -> int:

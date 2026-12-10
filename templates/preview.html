@@ -777,7 +777,7 @@
       <div class="card">
         <details>
           <summary style="cursor: pointer; font-size: 1rem; font-weight: 500; padding: 0.25rem 0;">
-            Report details (optional)
+            Report details
             <span id="auto-save-indicator"
                   style="font-size: 0.75rem; color: #2b8a3e; font-weight: 400; margin-left: 0.5rem;"></span>
           </summary>
@@ -1235,10 +1235,58 @@
 
         const PREVIEW_KEY = 'trip-preview-meta-' + '{{ preview_id or job_id or "job" }}';
         const CURRENT_TRIP = {{ current_index }};
+        const JOB_ID = {{ (job_id or '') | tojson }};
+        const ITEM_ID = {{ (item_id or '') | tojson }};
 
-        let store = {};
-        try { store = JSON.parse(localStorage.getItem(PREVIEW_KEY) || '{}'); }
-        catch (e) { store = {}; }
+        // Debounced server-save. The localStorage write is instant;
+        // this mirrors it to report_job_items.manual_json so bulk
+        // exports (which run server-side from preview_job.html) can
+        // see the data. Without this, every bulk sheet came out with
+        // blank waybill / signature / stats fields.
+        let saveTimer = null;
+        let saveInFlight = false;
+        let pendingPayload = null;
+
+        function flushSave() {
+          if (saveInFlight) return;
+          if (!pendingPayload) return;
+          if (!JOB_ID || !ITEM_ID) {
+            pendingPayload = null;
+            return;
+          }
+          const body = JSON.stringify(pendingPayload);
+          pendingPayload = null;
+          saveInFlight = true;
+          fetch(
+            '/preview/job/' + encodeURIComponent(JOB_ID) +
+            '/items/' + encodeURIComponent(ITEM_ID) + '/manual',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: body,
+              credentials: 'same-origin',
+            }
+          ).then(r => {
+            saveInFlight = false;
+            if (pendingPayload) {
+              // A change came in while we were saving — flush again.
+              scheduleSave(pendingPayload);
+            }
+            if (!r.ok) {
+              console.warn('manual save failed:', r.status);
+            }
+          }).catch(e => {
+            saveInFlight = false;
+            console.warn('manual save failed:', e);
+            if (pendingPayload) scheduleSave(pendingPayload);
+          });
+        }
+
+        function scheduleSave(payload) {
+          pendingPayload = payload;
+          clearTimeout(saveTimer);
+          saveTimer = setTimeout(flushSave, 800);
+        }
 
         (function restoreCurrent() {
           const saved = store[String(CURRENT_TRIP)] || {};
@@ -1286,6 +1334,17 @@
           try { localStorage.setItem(PREVIEW_KEY, JSON.stringify(store)); }
           catch (e) { console.warn('Could not save trip metadata:', e); }
           flashSaved();
+
+          // Also mirror to the server so bulk exports can see it.
+          // Strip the "meta_" prefix so the server's allowed-key
+          // list matches _collect_manual_from_form()'s keys.
+          const serverPayload = {};
+          for (const k in data) {
+            if (k.indexOf('meta_') === 0) {
+              serverPayload[k.slice(5)] = data[k];
+            }
+          }
+          scheduleSave(serverPayload);
         }
         window.__saveCurrentTripMeta = saveCurrent;
 

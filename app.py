@@ -1120,6 +1120,57 @@ def api_preview_job(job_id):
     })
 
 
+@app.route("/preview/job/<job_id>/items/<item_id>/manual", methods=["POST"])
+@login_required
+def preview_job_save_manual(job_id, item_id):
+    """Persist one trip's manual fields as the user edits them.
+
+    Called from the preview page on every debounced input change.
+    Without this, per-trip manual data (waybill, signatures, stats)
+    lives only in the browser's localStorage and never reaches the
+    server, so bulk exports come out with every manual field blank.
+    """
+    job = report_jobs.get_job(job_id)
+    if not job:
+        return jsonify({"error": "job not found"}), 404
+    if (job["created_by"]
+            and job["created_by"] != session.get("user_id")
+            and session.get("role") not in ("admin", "super_admin")):
+        abort(403)
+
+    try:
+        payload = request.get_json(silent=True) or {}
+    except Exception:
+        return jsonify({"error": "invalid json"}), 400
+
+    if not isinstance(payload, dict):
+        return jsonify({"error": "expected a json object"}), 400
+
+    # Restrict to known manual fields so a rogue client can't write
+    # arbitrary keys into manual_json. Keep this list in sync with
+    # _collect_manual_from_form() in this file.
+    allowed = {
+        "waybill_no", "out_of_fuel", "accidents", "tyres_damaged",
+        "breakdown", "comments", "maintenance_issues",
+        "signature", "signature_kind",
+        "officer_signature", "officer_signature_kind",
+    }
+    clean: dict = {}
+    for k, v in payload.items():
+        if k not in allowed:
+            continue
+        if not isinstance(v, str):
+            continue
+        clean[k] = v.strip()
+    # Drop empties so the stored dict stays small.
+    clean = {k: v for k, v in clean.items() if v}
+
+    ok = report_jobs.save_item_manual(job_id, item_id, clean)
+    if not ok:
+        return jsonify({"error": "could not save"}), 500
+    return jsonify({"ok": True, "saved": len(clean)})
+
+
 @app.route("/preview/job/<job_id>/trip/<item_id>")
 @login_required
 def preview_job_trip(job_id, item_id):
@@ -1168,7 +1219,10 @@ def preview_job_trip(job_id, item_id):
         reports=reports,
         current_index=current_index,
         computed=reports[current_index],
-        manual={},
+        # Pass the item's saved manual so the waybill, signatures, and
+        # stats pre-fill when the user opens a trip they've edited
+        # before. Falls back to {} for a fresh trip.
+        manual=item.get("manual") or {},
         report_id=None,
         job_id=job_id,
         item_id=item_id,
@@ -1415,6 +1469,24 @@ def _do_export_job_start(preview_job_id: str, mode: str):
 
     done_reports = [it["computed"] for it in done_items]
 
+    # Build per-trip manual from report_job_items.manual_json — the
+    # preview page saves each trip's waybill / signatures / stats there
+    # as the user edits. Without this, bulk exports had no per-trip
+    # manual data at all: the reports-row manual_json only carries
+    # export-level metadata (preview_job_id, export_mode, …).
+    #
+    # `done_items` is ordered by trip_start (from get_job_items), same
+    # as `done_reports`, so index i in done_reports corresponds to
+    # done_items[i] and to the sheet index i in write_bulk_excel.
+    per_trip_manual = {
+        str(i): (it.get("manual") or {})
+        for i, it in enumerate(done_items)
+    }
+    # Drop empty entries so write_bulk_excel's `.get(str(i), {})`
+    # default kicks in — behaviourally identical, but keeps the JSON
+    # sidecar clean.
+    per_trip_manual = {k: v for k, v in per_trip_manual.items() if v}
+
     is_driver = _is_driver_export(done_reports)   # still used below for driver column
     bulk_label  = _bulk_truck_label(done_reports)
     safe_label  = _bulk_safe_filename_label(done_reports)
@@ -1464,11 +1536,18 @@ def _do_export_job_start(preview_job_id: str, mode: str):
             trip_start=job_trip_start, trip_end=job_trip_end,
             created_by=session.get("user_id"),
             created_by_email=session.get("email"),
-            manual={"preview_job_id": preview_job_id,
-                    "export_mode": mode,
-                    "trips_exported": len(done_items),
-                    "trips_total": total_items,
-                    "naming_field": naming_field},
+            manual={
+                # Export-level metadata (stays on the reports row).
+                "preview_job_id": preview_job_id,
+                "export_mode": mode,
+                "trips_exported": len(done_items),
+                "trips_total": total_items,
+                "naming_field": naming_field,
+                # Per-trip manual data (waybills, signatures, stats).
+                # Keyed by trip index as a string, matching
+                # write_bulk_excel's `.get(str(i), {})` lookup.
+                **per_trip_manual,
+            },
             driver_id=bulk_driver_id,
             driver_name=bulk_driver_name,
         )

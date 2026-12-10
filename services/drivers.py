@@ -1365,14 +1365,28 @@ def resolve_trip_driver(imei: str, trip_start: datetime) -> dict | None:
         if start is not None and start > trip_start:
             return _driver_brief_cached(a["driver_id"])
 
-    # 3. Nearest fallback.
+    # 3. Nearest fallback, bounded. Without the bound, an assignment
+    #    from weeks ago gets attributed to a trip with no driver on
+    #    record — see the Abba Senegi / GN 2925 - 24 case (assignment
+    #    ended 2026-11-28, trip was 2026-12-09, Excel claimed Abba
+    #    drove it). 48 h is the cap: any gap larger is a guess, so
+    #    return None and let the caller write "—".
+    NEAREST_FALLBACK_MAX = timedelta(hours=48)
     nearest = min(
         rows_sorted,
         key=lambda a: abs((a["assigned_at"] - trip_start).total_seconds())
         if a["assigned_at"] is not None else float("inf"),
     )
-    if nearest["driver_id"]:
-        return _driver_brief_cached(nearest["driver_id"])
+    if nearest["driver_id"] and nearest["assigned_at"] is not None:
+        gap = abs((nearest["assigned_at"] - trip_start).total_seconds())
+        if gap <= NEAREST_FALLBACK_MAX.total_seconds():
+            return _driver_brief_cached(nearest["driver_id"])
+        log.info(
+            "resolve_trip_driver(%s, %s): nearest assignment is %.1fh away "
+            "(> %.0fh cap) — returning None",
+            imei, trip_start.isoformat(),
+            gap / 3600, NEAREST_FALLBACK_MAX.total_seconds() / 3600,
+        )
 
     return None
 
@@ -1451,14 +1465,29 @@ def annotate_trips_with_drivers(imei: str,
                     chosen = a
                     break
 
-        # 3. Nearest fallback.
+        # 3. Nearest fallback, bounded (see resolve_trip_driver for
+        #    the reasoning and the Abba Senegi / GN 2925 case).
         if chosen is None:
-            chosen = min(
+            NEAREST_FALLBACK_MAX = timedelta(hours=48)
+            candidate = min(
                 rows_sorted,
                 key=lambda a: abs(
                     (a["assigned_at"] - start).total_seconds()
                 ) if a["assigned_at"] is not None else float("inf"),
             )
+            if candidate["assigned_at"] is not None:
+                gap = abs((candidate["assigned_at"] - start).total_seconds())
+                if gap <= NEAREST_FALLBACK_MAX.total_seconds():
+                    chosen = candidate
+                else:
+                    log.info(
+                        "annotate_trips_with_drivers(%s): trip %s has no "
+                        "match within %.0fh (nearest %.1fh) — leaving "
+                        "driver blank",
+                        imei, start.isoformat(),
+                        NEAREST_FALLBACK_MAX.total_seconds() / 3600,
+                        gap / 3600,
+                    )
 
         if chosen is None or not chosen["driver_id"]:
             t["driver_id"] = None

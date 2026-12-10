@@ -431,8 +431,12 @@ def fill_sheet(ws, *, truck_id, driver_name, trip_start, trip_end,
 
     row = _find_row(ws, "Drivers Name", "Driver's Name", "Driver Name")
     effective_driver = _blank_to_none(manual.get("driver_name"))
-    _write_at(ws, row, "D",
-              effective_driver if effective_driver is not None else driver_name)
+    final_driver = effective_driver if effective_driver is not None else driver_name
+    # If nothing resolved, write the explicit "unknown" marker rather
+    # than leaving the cell blank. See compute_report() for why.
+    if not final_driver:
+        final_driver = "—"
+    _write_at(ws, row, "D", final_driver)
 
     if yard is not None:
         for key, _ in YARD_STATIONS:

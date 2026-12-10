@@ -219,6 +219,11 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
     # added": older trips have no assignment history, so resolve returns
     # None and we fall back to the Tracksolid driverName (the caller's
     # `driver_name` argument).
+    #
+    # When nothing resolves, write "—" rather than leaving the field
+    # blank. A blank driver on the Excel sheet reads as a generation
+    # bug; "—" reads as "not on record, fill in manually", which is
+    # what the operator needs to know.
     resolved_driver_id   = driver_id
     resolved_driver_name = driver_name
     if trip_start and not driver_id:
@@ -230,6 +235,9 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
                 resolved_driver_name = _resolved["driver_name"]
         except Exception:
             log.exception("compute_report: resolve_trip_driver failed")
+
+    if not resolved_driver_name:
+        resolved_driver_name = "—"
 
     return {
         "truck_id":      truck_id,
