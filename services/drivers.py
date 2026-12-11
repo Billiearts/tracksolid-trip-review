@@ -1326,7 +1326,8 @@ def drivers_active_during(imei: str, begin: datetime,
     return list(out.values())
 
 
-def resolve_trip_driver(imei: str, trip_start: datetime) -> dict | None:
+def resolve_trip_driver(imei: str, trip_start: datetime,
+                        trip_end: datetime | None = None) -> dict | None:
     """Resolve the driver for a trip by looking at the assignment window.
 
     Matching strategy (first hit wins):
@@ -1367,35 +1368,34 @@ def resolve_trip_driver(imei: str, trip_start: datetime) -> dict | None:
             continue
         return _driver_brief_cached(a["driver_id"])
 
-    # 2. Mid-trip fallback: first assignment strictly after trip_start.
+    # 2. Mid-trip fallback: the assignment started after the trip
+    #    started, but before it ended. This is the ONLY other
+    #    legitimate attribution — per the business rule, a trip is
+    #    credited to a driver if the driver was assigned at some
+    #    point between the trip's start and end.
+    #
+    # Without a trip_end we can't apply this rule. Return None so
+    # the caller (compute_report, which always knows trip_end) can
+    # fall back to whatever default it wants.
+    if trip_end is None:
+        return None
+    trip_end = _utc(trip_end)
     for a in rows_sorted:
         start = a["assigned_at"]
-        if start is not None and start > trip_start:
+        if start is None or start <= trip_start:
+            continue
+        if start < trip_end:
             return _driver_brief_cached(a["driver_id"])
+        # The earliest assignment after the trip's start is already
+        # past the trip's end. No later assignment can start sooner,
+        # so there's nothing left to match.
+        break
 
-    # 3. Nearest fallback, bounded. Without the bound, an assignment
-    #    from weeks ago gets attributed to a trip with no driver on
-    #    record — see the Abba Senegi / GN 2925 - 24 case (assignment
-    #    ended 2026-11-28, trip was 2026-12-09, Excel claimed Abba
-    #    drove it). 48 h is the cap: any gap larger is a guess, so
-    #    return None and let the caller write "—".
-    NEAREST_FALLBACK_MAX = timedelta(hours=48)
-    nearest = min(
-        rows_sorted,
-        key=lambda a: abs((a["assigned_at"] - trip_start).total_seconds())
-        if a["assigned_at"] is not None else float("inf"),
-    )
-    if nearest["driver_id"] and nearest["assigned_at"] is not None:
-        gap = abs((nearest["assigned_at"] - trip_start).total_seconds())
-        if gap <= NEAREST_FALLBACK_MAX.total_seconds():
-            return _driver_brief_cached(nearest["driver_id"])
-        log.info(
-            "resolve_trip_driver(%s, %s): nearest assignment is %.1fh away "
-            "(> %.0fh cap) — returning None",
-            imei, trip_start.isoformat(),
-            gap / 3600, NEAREST_FALLBACK_MAX.total_seconds() / 3600,
-        )
-
+    # No nearest-fallback. A trip with no in-window assignment and no
+    # mid-trip assignment is genuinely unattributed. Crediting it to
+    # "the closest assignment" silently invents a driver — which is
+    # exactly what caused the 174-trips / 10-trips bugs. See
+    # annotate_trips_with_drivers for the same rationale.
     return None
 
 
@@ -1466,36 +1466,34 @@ def annotate_trips_with_drivers(imei: str,
             chosen = a
             break
 
-        # 2. Mid-trip fallback.
+        # 2. Mid-trip fallback: the dispatcher assigned after the trip
+        #    started, but before it ended. Per the business rule, a
+        #    trip is credited to a driver if the driver was assigned
+        #    at some point between the trip's start and end.
+        #
+        # This replaces the old "within 48 h of trip start" bound,
+        # which was too generous for short assignments (it credited
+        # every trip within 48 h of an assignment to that driver,
+        # producing the 10-trips-for-4-assignments bug).
         if chosen is None:
-            for a in rows_sorted:
-                if a["assigned_at"] is not None and a["assigned_at"] > start:
-                    chosen = a
+            end = t.get("end")
+            if isinstance(end, datetime):
+                end = _utc(end)
+                for a in rows_sorted:
+                    a_start = a["assigned_at"]
+                    if a_start is None or a_start <= start:
+                        continue
+                    if a_start < end:
+                        chosen = a
+                    # The earliest assignment after the trip's start is
+                    # already past the trip's end → no other later one
+                    # can start before it either.
                     break
 
-        # 3. Nearest fallback, bounded (see resolve_trip_driver for
-        #    the reasoning and the Abba Senegi / GN 2925 case).
-        if chosen is None:
-            NEAREST_FALLBACK_MAX = timedelta(hours=48)
-            candidate = min(
-                rows_sorted,
-                key=lambda a: abs(
-                    (a["assigned_at"] - start).total_seconds()
-                ) if a["assigned_at"] is not None else float("inf"),
-            )
-            if candidate["assigned_at"] is not None:
-                gap = abs((candidate["assigned_at"] - start).total_seconds())
-                if gap <= NEAREST_FALLBACK_MAX.total_seconds():
-                    chosen = candidate
-                else:
-                    log.info(
-                        "annotate_trips_with_drivers(%s): trip %s has no "
-                        "match within %.0fh (nearest %.1fh) — leaving "
-                        "driver blank",
-                        imei, start.isoformat(),
-                        NEAREST_FALLBACK_MAX.total_seconds() / 3600,
-                        gap / 3600,
-                    )
+        # No nearest-fallback. A trip with no in-window assignment
+        # and no mid-trip assignment is genuinely unattributed.
+        # Crediting it to "the closest assignment" silently invents
+        # a driver, which caused the 174-trips / 10-trips bugs.
 
         if chosen is None or not chosen["driver_id"]:
             t["driver_id"] = None

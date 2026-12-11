@@ -973,8 +973,9 @@ def trips_list():
 
                 driver_trips.append({
                     **trip,
-                    "truck": truck_id,
-                    "imei":  t["imei"],
+                    "truck":             truck_id,
+                    "imei":              t["imei"],
+                    "history_by_driver": True,
                 })
         if not driver_trips:
             warnings.append(
@@ -990,13 +991,14 @@ def trips_list():
         group_imei = unique_imeis[0] if len(unique_imeis) == 1 else ""
 
         groups.append({
-            "driver_id":   r["id"],
-            "driver_name": r["full_name"],
-            "truck":       r["full_name"],   # what the header shows in driver mode
-            "truck_summary": _truck_summary(driver_trips),  # "N trucks" for the subtitle
-            "imei":        group_imei,
-            "group_key":   r["id"],          # ← stable select-all key
-            "trips":       driver_trips,
+            "driver_id":         r["id"],
+            "driver_name":       r["full_name"],
+            "truck":             r["full_name"],   # what the header shows in driver mode
+            "truck_summary":     _truck_summary(driver_trips),  # "N trucks" for the subtitle
+            "imei":              group_imei,
+            "group_key":         r["id"],          # ← stable select-all key
+            "history_by_driver": True,
+            "trips":             driver_trips,
         })
         total += len(driver_trips)
 

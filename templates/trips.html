@@ -258,6 +258,8 @@
                                data-truck="{{ t.truck or g.truck }}"
                                data-imei="{{ t.imei or g.imei }}"
                                data-driver="{{ g.driver_name or '' }}"
+                               data-driver-id="{{ t.driver_id or g.driver_id or '' }}"
+                               data-history-by-driver="{{ 'true' if g.history_by_driver else 'false' }}"
                                data-start="{{ t.start.strftime('%Y-%m-%d %H:%M:%S') }}"
                                data-end="{{ t.end.strftime('%Y-%m-%d %H:%M:%S') }}"
                                value="{{ loop.index0 }}">
@@ -358,11 +360,13 @@
       function sync() {
         const sel = checkedBoxes();
         hidden.value = JSON.stringify(sel.map((b) => ({
-          truck:  b.dataset.truck,
-          imei:   b.dataset.imei,
-          driver: b.dataset.driver,
-          start:  b.dataset.start,
-          end:    b.dataset.end,
+          truck:             b.dataset.truck,
+          imei:              b.dataset.imei,
+          driver:            b.dataset.driver,
+          driver_id:         b.dataset.driverId || null,
+          history_by_driver: b.dataset.historyByDriver === 'true',
+          start:             b.dataset.start,
+          end:               b.dataset.end,
         })));
         tickPerTruck();
         updateSummary();

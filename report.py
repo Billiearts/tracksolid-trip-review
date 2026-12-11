@@ -55,7 +55,8 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
                    alarms: list[dict] | None = None,
                    prefetch_begin: datetime | None = None,
                    prefetch_end: datetime | None = None,
-                   driver_id: str | None = None) -> dict:
+                   driver_id: str | None = None,
+                   history_by_driver: bool = False) -> dict:
     """Compute one trip's report.
 
     `driver_id` is optional: driver-first searches carry it, truck-first
@@ -63,6 +64,9 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
     persisted into computed_json) so write_excel() / write_bulk_excel()
     can key filenames and sheet names off it.
     """
+    log.info("compute_report: ENTER imei=%s truck=%s driver_id=%s "
+             "history_by_driver=%s include_history=%s",
+             imei, truck_id, driver_id, history_by_driver, include_history)
     t_start_wall = time.monotonic()
     timings: dict[str, float] = {}
 
@@ -181,22 +185,64 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
     else:
         log.info("      yard visit: none before this trip")
 
+    # Resolve the driver early — the history block needs it to decide
+    # between truck-scoped (legacy) and driver-scoped history.
+    resolved_driver_id   = driver_id
+    resolved_driver_name = driver_name
+    if trip_start and not driver_id:
+        try:
+            from services import drivers as _drivers_svc
+            _resolved = _drivers_svc.resolve_trip_driver(
+                imei, trip_start, trip_end=trip_end,
+            )
+            if _resolved:
+                resolved_driver_id   = _resolved["driver_id"]
+                resolved_driver_name = _resolved["driver_name"]
+        except Exception:
+            log.exception("compute_report: resolve_trip_driver failed")
+
+    if not resolved_driver_name:
+        resolved_driver_name = "—"
+
     history = None
     if include_history and trip_start:
         t0 = time.monotonic()
-        log.info("[6/6] Building 3-month history ...")
+        log.info("[6/6] Building 3-month history (mode=%s) ...",
+                 "driver" if history_by_driver else "truck")
         try:
-            history = build_history(
-                imei, trip_start,
-                alarms=all_alarms,
-                hist_begin=hist_begin,
-                hist_end=hist_end,
-            )
+            if history_by_driver:
+                if not resolved_driver_id:
+                    # Driver-mode but unresolvable: better to show
+                    # "no history" than to fall back to truck history
+                    # and credit the wrong driver. See the driver-
+                    # attribution 48h-bound fix.
+                    log.warning(
+                        "driver-history requested but no driver resolved "
+                        "for %s at %s — leaving history None",
+                        imei, trip_start.isoformat(),
+                    )
+                    history = None
+                else:
+                    from report_history_driver import build_driver_history
+                    history = build_driver_history(
+                        driver_id=resolved_driver_id,
+                        trip_start=trip_start,
+                        hist_begin=hist_begin,
+                        hist_end=trip_start,   # strictly before the trip
+                    )
+            else:
+                history = build_history(
+                    imei, trip_start,
+                    alarms=all_alarms,
+                    hist_begin=hist_begin,
+                    hist_end=hist_end,
+                )
         except RateLimitExceeded as exc:
             log.warning("history skipped (rate limit): %s", exc)
             history = None
         except Exception as exc:
             log.warning("history failed: %s", exc)
+            log.exception("history traceback")
             history = None
         timings["history"] = time.monotonic() - t0
         log.info("      history stage took %.2fs", timings["history"])
@@ -214,49 +260,27 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
         timings["total"],
     )
 
-    # Auto-resolve the driver from assignments if the caller didn't pass
-    # one explicitly. This is how the feature starts "from when it was
-    # added": older trips have no assignment history, so resolve returns
-    # None and we fall back to the Tracksolid driverName (the caller's
-    # `driver_name` argument).
-    #
-    # When nothing resolves, write "—" rather than leaving the field
-    # blank. A blank driver on the Excel sheet reads as a generation
-    # bug; "—" reads as "not on record, fill in manually", which is
-    # what the operator needs to know.
-    resolved_driver_id   = driver_id
-    resolved_driver_name = driver_name
-    if trip_start and not driver_id:
-        try:
-            from services import drivers as _drivers_svc
-            _resolved = _drivers_svc.resolve_trip_driver(imei, trip_start)
-            if _resolved:
-                resolved_driver_id   = _resolved["driver_id"]
-                resolved_driver_name = _resolved["driver_name"]
-        except Exception:
-            log.exception("compute_report: resolve_trip_driver failed")
 
-    if not resolved_driver_name:
-        resolved_driver_name = "—"
 
     return {
-        "truck_id":      truck_id,
-        "driver_id":     resolved_driver_id,
-        "driver_name":   resolved_driver_name,
-        "imei":          imei,
-        "query_begin":   begin,
-        "query_end":     end,
-        "trip_start":    trip_start,
-        "trip_end":      trip_end,
-        "stops":         stops,
-        "events":        events,
-        "yard":          yard,
-        "history":       history,
-        "trips":         trips,
-        "alarm_count":   len(alarms_in_trip),
-        "parking_count": len(parking),
-        "track_count":   len(track),
-        "generated_at":  datetime.now(timezone.utc),
+        "truck_id":          truck_id,
+        "driver_id":         resolved_driver_id,
+        "driver_name":       resolved_driver_name,
+        "imei":              imei,
+        "query_begin":       begin,
+        "query_end":         end,
+        "trip_start":        trip_start,
+        "trip_end":          trip_end,
+        "stops":             stops,
+        "events":            events,
+        "yard":              yard,
+        "history":           history,
+        "history_by_driver": history_by_driver,
+        "trips":             trips,
+        "alarm_count":       len(alarms_in_trip),
+        "parking_count":     len(parking),
+        "track_count":       len(track),
+        "generated_at":      datetime.now(timezone.utc),
     }
 
 

@@ -599,7 +599,8 @@ def _safe_find_trips(imei, begin, end):
 
 
 
-def _run_preview_single(preview_id, trip, include_history):
+def _run_preview_single(preview_id, trip, include_history,
+                        history_by_driver=False):
     try:
         t_start = datetime.strptime(
             trip["start"], "%Y-%m-%d %H:%M:%S"
@@ -614,6 +615,7 @@ def _run_preview_single(preview_id, trip, include_history):
             driver_id=trip.get("driver_id"),
             begin=t_start, end=t_end,
             include_history=include_history,
+            history_by_driver=history_by_driver,
         )
         mark_ready_reports(preview_id, [computed])
     except RateLimitExceeded as exc:
@@ -1007,48 +1009,62 @@ def preview_start():
                 return redirect(url_for("index"))
 
     any_driver = any(s.get("driver_id") for s in selected)
+    # History scope: a batch is driver-mode iff every trip was selected
+    # from a driver search. Mixed selections fall back to truck mode
+    # (safe default; the user is doing something unusual).
+    history_by_driver = (
+        bool(selected)
+        and all(bool(s.get("history_by_driver")) for s in selected)
+    )
 
     audit.record(
         "preview.start",
         target=", ".join(sorted({s["truck"] for s in selected}))[:200],
         detail=(f"trips={len(selected)}, include_history={include_history}, "
                 f"driver_mode={any_driver}, "
+                f"history_by_driver={history_by_driver}, "
                 f"mode={'sync' if len(selected) == 1 else 'job'}"),
         meta={"trip_count": len(selected),
               "include_history": include_history,
-              "driver_mode": any_driver},
+              "driver_mode": any_driver,
+              "history_by_driver": history_by_driver},
     )
 
     if len(selected) == 1:
         trip = selected[0]
         preview_id = uuid.uuid4().hex[:12]
         store_preview(preview_id, {
-            "status":          "computing",
-            "queued_at":       datetime.now(timezone.utc),
-            "truck":           trip["truck"],
-            "imei":            trip["imei"],
-            "driver_id":       trip.get("driver_id"),
-            "driver_name":     trip.get("driver") or "",
-            "trips":           selected,
-            "reports":         None,
-            "error":           None,
-            "created_by":      session.get("user_id"),
-            "include_history": include_history,
+            "status":            "computing",
+            "queued_at":         datetime.now(timezone.utc),
+            "truck":             trip["truck"],
+            "imei":              trip["imei"],
+            "driver_id":         trip.get("driver_id"),
+            "driver_name":       trip.get("driver") or "",
+            "trips":             selected,
+            "reports":           None,
+            "error":             None,
+            "created_by":        session.get("user_id"),
+            "include_history":   include_history,
+            "history_by_driver": history_by_driver,
         })
-        _preview_pool.submit(_run_preview_single,
-                             preview_id, trip, include_history)
+        _preview_pool.submit(
+            _run_preview_single,
+            preview_id, trip, include_history, history_by_driver,
+        )
         return redirect(url_for("preview_show", preview_id=preview_id))
 
     job_id = report_jobs.create_preview_job(
         trips=[{
-            "imei":      s["imei"],
-            "truck":     s["truck"],
-            "driver":    s.get("driver") or "",
-            "driver_id": s.get("driver_id"),
-            "start":     s["start"],
-            "end":       s["end"],
+            "imei":              s["imei"],
+            "truck":             s["truck"],
+            "driver":            s.get("driver") or "",
+            "driver_id":         s.get("driver_id"),
+            "start":             s["start"],
+            "end":               s["end"],
+            "history_by_driver": bool(s.get("history_by_driver")),
         } for s in selected],
         include_history=include_history,
+        history_by_driver=history_by_driver,
         created_by=session.get("user_id"),
         created_by_email=session.get("email"),
     )

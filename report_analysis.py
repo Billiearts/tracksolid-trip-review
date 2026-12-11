@@ -875,30 +875,62 @@ def _fetch_one_history_trip(imei: str, t: dict, parking: list[dict] | None):
 def build_history(imei: str, reference: datetime, *,
                   alarms: list[dict] | None = None,
                   hist_begin: datetime | None = None,
-                  hist_end: datetime | None = None) -> dict | None:
+                  hist_end: datetime | None = None,
+                  driver_id: str | None = None,
+                  driver_trips: list[dict] | None = None) -> dict | None:
+    """Aggregate history for one truck, or — when `driver_trips` is
+    provided — for a specific driver's trips across multiple trucks.
+
+    `driver_trips`: when not None, this is the pre-filtered set of trips
+    the driver took in the window (built by
+    `report_history_driver.build_driver_history`). The function then
+    skips its own trip discovery and aggregating only those trips.
+    `imei` is ignored in that path; the truck-path is unchanged when
+    `driver_trips` is None.
+    """
     import time as _time
     t0 = _time.monotonic()
 
     if hist_begin is None or hist_end is None:
         hist_begin, hist_end = history_window(reference)
 
-    if alarms is None:
-        try:
-            alarms = fetch_alarms_chunked(imei, hist_begin, hist_end)
-        except RateLimitExceeded as exc:
-            log.warning("history skipped — rate limit hit: %s", exc)
-            return None
+    if driver_trips is not None:
+        # Driver-scoped aggregation. The caller already resolved trips
+        # to this driver and filtered them to [hist_begin, hist_end).
+        # We only need alarms for behaviour summarisation; if `alarms`
+        # wasn't provided, callers can pass an empty list and we'll
+        # skip event counts (defensive; the driver-history module
+        # always supplies alarms).
+        alarms = alarms or []
+        log.info("history (driver) window %s → %s: %d trip(s), %d alarms",
+                 utc_str(hist_begin), utc_str(hist_end),
+                 len(driver_trips), len(alarms))
 
-    log.info("history window %s → %s (reusing %d alarms)",
-             utc_str(hist_begin), utc_str(hist_end), len(alarms))
+        alarms_with_time = [(a, _alarm_time(a)) for a in alarms]
+        alarms_with_time = [
+            (a, t) for a, t in alarms_with_time if t is not None
+        ]
+        trips = list(driver_trips)
+    else:
+        if alarms is None:
+            try:
+                alarms = fetch_alarms_chunked(imei, hist_begin, hist_end)
+            except RateLimitExceeded as exc:
+                log.warning("history skipped — rate limit hit: %s", exc)
+                return None
 
-    alarms_with_time = [(a, _alarm_time(a)) for a in alarms]
-    alarms_with_time = [(a, t) for a, t in alarms_with_time if t is not None]
+        log.info("history window %s → %s (reusing %d alarms)",
+                 utc_str(hist_begin), utc_str(hist_end), len(alarms))
 
-    gbc = _gbc_alarms_in_window(alarms, hist_begin, hist_end)
-    trips = _trips_from_gbc_alarms(gbc)
-    trips = [t for t in trips if hist_begin <= t["start"] < hist_end]
-    log.info("%d trip(s) starting in window", len(trips))
+        alarms_with_time = [(a, _alarm_time(a)) for a in alarms]
+        alarms_with_time = [
+            (a, t) for a, t in alarms_with_time if t is not None
+        ]
+
+        gbc = _gbc_alarms_in_window(alarms, hist_begin, hist_end)
+        trips = _trips_from_gbc_alarms(gbc)
+        trips = [t for t in trips if hist_begin <= t["start"] < hist_end]
+        log.info("%d trip(s) starting in window", len(trips))
 
     t_fetch_parking = _time.monotonic()
     try:

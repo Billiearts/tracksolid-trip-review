@@ -79,6 +79,7 @@ def _compute_item(item: dict,
                   include_history: bool,
                   prefetched_alarms: dict[str, list[dict]],
                   prefetch_bounds: dict[str, tuple[datetime, datetime]],
+                  history_by_driver: bool = False,
                   ) -> dict:
     item_id = item["id"]
     imei    = item["imei"]
@@ -107,6 +108,7 @@ def _compute_item(item: dict,
             alarms=alarms,
             prefetch_begin=pb,
             prefetch_end=pe,
+            history_by_driver=history_by_driver,
         )
         return {"item_id": item_id, "status": "done", "computed": computed}
     except RateLimitExceeded:
@@ -119,9 +121,11 @@ def _compute_item(item: dict,
 def _run_preview_job(job: dict) -> None:
     job_id = job["id"]
     include_history = job["include_history"]
+    history_by_driver = job.get("history_by_driver", False)
 
-    log.info("worker: preview job %s starting (%d items)",
-             job_id, job["total_items"])
+    log.info("worker: preview job %s starting (%d items, "
+             "history_by_driver=%s)", job_id, job["total_items"],
+             history_by_driver)
 
     BATCH = JOB_WORKERS * 2
 
@@ -194,6 +198,7 @@ def _run_preview_job(job: dict) -> None:
                     _compute_item,
                     it, include_history,
                     prefetched_alarms, prefetch_bounds,
+                    history_by_driver,
                 ): it
                 for it in batch
             }

@@ -75,6 +75,7 @@ def _row_to_job(row: dict) -> dict:
         "kind":            row.get("kind"),
         "status":          row.get("status"),
         "include_history": bool(row.get("include_history")),
+        "history_by_driver": bool(row.get("history_by_driver")),
         "total_items":     int(row.get("total_items") or 0),
         "done_items":      int(row.get("done_items") or 0),
         "failed_items":    int(row.get("failed_items") or 0),
@@ -122,18 +123,20 @@ _ITEM_COLUMNS = (
 def create_preview_job(*, trips: list[dict],
                        include_history: bool,
                        created_by: str | None,
-                       created_by_email: str | None) -> str:
+                       created_by_email: str | None,
+                       history_by_driver: bool = False) -> str:
     if not trips:
         raise ValueError("create_preview_job: trips list is empty")
 
     client = admin_client()
     job_resp = client.table("report_jobs").insert({
-        "created_by":       created_by,
-        "created_by_email": created_by_email,
-        "kind":             "preview",
-        "status":           "queued",
-        "include_history":  include_history,
-        "total_items":      len(trips),
+        "created_by":        created_by,
+        "created_by_email":  created_by_email,
+        "kind":              "preview",
+        "status":            "queued",
+        "include_history":   include_history,
+        "history_by_driver": history_by_driver,
+        "total_items":       len(trips),
     }).execute()
     job_rows = job_resp.data or []
     if not job_rows:
@@ -163,7 +166,8 @@ def create_preview_job(*, trips: list[dict],
             item_rows[i:i + CHUNK]
         ).execute()
 
-    log.info("created preview job %s with %d items", job_id, len(item_rows))
+    log.info("created preview job %s with %d items (history_by_driver=%s)",
+             job_id, len(item_rows), history_by_driver)
     return job_id
 
 
