@@ -545,7 +545,7 @@
                        trip_end=(c.trip_end.isoformat() if c.trip_end else '')) }}
                 </div>
               </div>
-                        {% else %}
+            {% else %}
               {{ no_incidents_picker(
                    assignment_id=(c.assignment_id if c.assignment_id is defined else ''),
                    imei=(c.imei if c.imei is defined else ''),
@@ -1238,12 +1238,6 @@
       })();
 
       // -------- Incidents: toggle by incident id ----------------------
-      // Uses inline `display` only — no `hidden` attribute on the form,
-      // so there is nothing for a UA stylesheet or a parent flex/grid
-      // context to fight. The macro renders the form with
-      // `display:none !important`; we open it with a same-priority
-      // inline `display:block !important`, and close it back to
-      // `display:none !important`.
       window.toggleIncidentEdit = function (incidentId) {
         var formEl = document.getElementById('inc-form-' + incidentId);
         var readEl = document.getElementById('inc-read-' + incidentId);
@@ -1277,9 +1271,9 @@
         window.toggleIncidentEdit(btn.getAttribute('data-incident-id'));
       });
 
-      // "Add another breakdown" (preview card) — client-side card,
-      // saved as a sibling row only once the user picks issue +
-      // location and clicks Done (design decision b: no empty rows).
+      // "Add another breakdown" (preview card) — client-side card, saved
+      // as a sibling row once the user picks issue + location and clicks
+      // Save (design decision b: no empty rows).
       document.addEventListener('click', function (ev) {
         var btn = ev.target.closest && ev.target.closest('.incident-add-sibling-btn');
         if (!btn) return;
@@ -1293,8 +1287,6 @@
         var originalForm = document.getElementById('inc-form-' + parentId);
         if (!cardsRoot || !originalForm) return;
 
-        // Build a fresh client-side card by cloning the parent's
-        // edit form, clearing the selects, and marking it "new".
         var tmpId = 'tmp-' + Math.random().toString(36).slice(2, 10);
         var wrapper = document.createElement('div');
         wrapper.className = 'incident-card';
@@ -1306,19 +1298,14 @@
         clone.id = 'inc-form-' + tmpId;
         clone.dataset.newSibling = '1';
         clone.dataset.parentIncidentId = parentId;
-        // Remove auto-save wiring for the temporary card.
         clone.removeAttribute('data-action');
         clone.querySelectorAll('select').forEach(function (s) { s.value = ''; });
         clone.querySelectorAll('textarea').forEach(function (t) { t.value = ''; });
-        // Remove the parent's add-sibling/delete buttons from the clone.
         clone.querySelectorAll('.incident-add-sibling-btn, .incident-delete-btn')
              .forEach(function (b) { b.remove(); });
-        // Open the card immediately.
         clone.style.setProperty('display', 'block', 'important');
         clone.setAttribute('data-open', '1');
 
-        // Drop the Done button (its handler targets real incidents);
-        // replace with a Save button that POSTs add-sibling.
         var doneBtn = clone.querySelector('.incident-toggle-btn');
         if (doneBtn) {
           var saveBtn = document.createElement('button');
@@ -1350,11 +1337,7 @@
                 throw new Error(j.error || ('HTTP ' + r.status));
               });
               return r.json();
-            }).then(function (j) {
-              var inc = j.incident || {};
-              // Swap the temporary card for a real one keyed by the
-              // server-assigned id, then reload the page so the
-              // server-rendered card (with auto-save wiring) is used.
+            }).then(function () {
               wrapper.remove();
               window.location.reload();
             }).catch(function (e) {
@@ -1366,11 +1349,10 @@
         }
 
         wrapper.appendChild(clone);
-        // Insert the new card right after the parent card.
         cardsRoot.insertBefore(wrapper, parentCard.nextSibling);
       });
 
-          // "Delete" (all four incident types) — confirm, POST, remove.
+      // "Delete" (all four incident types) — confirm, POST, remove.
       document.addEventListener('click', function (ev) {
         var btn = ev.target.closest && ev.target.closest('.incident-delete-btn');
         if (!btn) return;
@@ -1402,14 +1384,13 @@
         });
       });
 
-      // ---- Inline incident create — handles every .no-inc-picker-root ----
+      // ---- Inline incident create — binds every .no-inc-picker-root ----
       // There can be two pickers on the page: the zero-incident picker
       // and the "+ Add another incident" picker inside editable_incidents.
       // Both use the same macro (with different ID suffixes), so we bind
       // all of them by class rather than by ID.
       (function () {
         document.querySelectorAll('.no-inc-picker-root').forEach(function (picker) {
-          var suffix = (picker.id || '').replace('no-incidents-picker', '');
           var wrap   = picker.querySelector('.no-inc-form-wrap');
           var form   = picker.querySelector('.no-inc-form-inner');
           var title  = wrap ? wrap.querySelector('.no-inc-form-title') : null;
@@ -1419,7 +1400,7 @@
           var saveBtn = picker.querySelector('.no-inc-save');
           if (!wrap || !form || !typeF || !saveBtn) {
             console.warn('no-inc-picker-root: missing elements', {
-              suffix: suffix,
+              pickerId: picker.id,
               wrap: !!wrap, form: !!form, typeF: !!typeF, saveBtn: !!saveBtn
             });
             return;
@@ -1466,6 +1447,7 @@
             ev.stopPropagation();
             var itype = typeF.value;
             if (!itype) return;
+
             var payload = {
               assignment_id: picker.dataset.assignmentId || '',
               imei:          picker.dataset.imei || '',
@@ -1476,7 +1458,7 @@
             };
 
             if (itype === 'accident') {
-              payload.severity = (form.querySelector('select[name="severity"]') || {}).value || '';
+              payload.severity    = (form.querySelector('select[name="severity"]') || {}).value || '';
               payload.location_id = (form.querySelector('select[name="location_id"]') || {}).value || '';
             } else if (itype === 'breakdown') {
               var issueEls = form.querySelectorAll('select[name="issue_code[]"]');
@@ -1545,6 +1527,9 @@
       })();
 
       // ---- "+ Add another incident" toggle (inside editable_incidents) ----
+      // Reveals the inline picker — no navigation, no new page. The user
+      // picks the incident type they want to record, fills the fields,
+      // and Save POSTs to /incidents/inline-create.
       document.addEventListener('click', function (ev) {
         var btn = ev.target.closest && ev.target.closest('.add-more-inc-btn');
         if (!btn) return;
@@ -1555,129 +1540,7 @@
         wrap.hidden = !wrap.hidden;
       });
 
-        var LABELS = {
-          accident: 'Log an accident',
-          breakdown: 'Log a breakdown',
-          out_of_fuel: 'Log out-of-fuel',
-          tyres_damaged: 'Log damaged tyres'
-        };
-
-        function showFieldsFor(itype) {
-          form.querySelectorAll('.no-inc-fields').forEach(function (el) {
-            var types = (el.dataset.itype || '').split(/\s+/);
-            el.hidden = types.indexOf(itype) === -1;
-            el.querySelectorAll('input, select, textarea').forEach(function (f) {
-              f.disabled = el.hidden;
-            });
-          });
-        }
-
-        picker.querySelectorAll('.no-inc-type-btn').forEach(function (btn) {
-          btn.addEventListener('click', function (ev) {
-            ev.preventDefault();
-            var itype = btn.getAttribute('data-itype') || '';
-            if (!itype) return;
-            typeF.value = itype;
-            if (title) title.textContent = LABELS[itype] || itype;
-            showFieldsFor(itype);
-            if (errEl) errEl.style.display = 'none';
-            wrap.hidden = false;
-            // Bind any pickers that came with the macro in this panel.
-            if (typeof bindPickersIn === 'function') bindPickersIn(wrap);
-          });
-        });
-
-        if (cancel) cancel.addEventListener('click', function (ev) {
-          ev.preventDefault();
-          wrap.hidden = true;
-        });
-
-        saveBtn.addEventListener('click', function (ev) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          var itype = typeF.value;
-          if (!itype) return;
-          var payload = {
-            assignment_id: picker.dataset.assignmentId || '',
-            imei:          picker.dataset.imei || '',
-            trip_start:    picker.dataset.tripStart || '',
-            trip_end:      picker.dataset.tripEnd || '',
-            incident_type: itype,
-            notes: (form.querySelector('textarea[name="notes"]') || {}).value || ''
-          };
-
-          // Collect fields based on type — mirrors the report form.
-          if (itype === 'accident') {
-            payload.severity = (form.querySelector('select[name="severity"]') || {}).value || '';
-            payload.location_id = (form.querySelector('select[name="location_id"]') || {}).value || '';
-          } else if (itype === 'breakdown') {
-            var issueels = form.queryselectorall('select[name="issue_code[]"]');
-            var locEls   = form.querySelectorAll('select[name="location_id[]"]');
-            var pairs    = [];
-            var n = math.max(issueels.length, locels.length);
-            for (var k = 0; k < n; k++) {
-              var ic = issueels[k] ? issueels[k].value : '';
-              var lc = locels[k]   ? locels[k].value   : '';
-              if (!ic && !lc) continue;
-              pairs.push({ issue_code: ic, location_id: lc });
-            }
-            payload.pairs = pairs;
-          } else if (itype === 'out_of_fuel') {
-            payload.quantity = parseInt((form.querySelector('.of-quantity-input') || {}).value || '0', 10) || 0;
-            var times = form.querySelectorAll('input[name="of_time[]"]');
-            var locs  = form.querySelectorAll('select[name="of_location[]"]');
-            payload.out_of_fuel_events = [];
-            for (var i = 0; i < times.length; i++) {
-              if (!times[i].value) continue;
-              payload.out_of_fuel_events.push({
-                occurred_at: times[i].value,
-                location_id: locs[i] ? locs[i].value : ''
-              });
-            }
-          } else if (itype === 'tyres_damaged') {
-            payload.location_id = (form.querySelector('select[name="location_id"]') || {}).value || '';
-            var posEls  = form.querySelectorAll('input[name="tyre_pos[]"]');
-            var sideEls = form.querySelectorAll('input[name="tyre_side[]"]');
-            var dmgEls  = form.querySelectorAll('input[name="tyre_damage[]"]');
-            payload.tyre_details = [];
-            for (var j = 0; j < posEls.length; j++) {
-              if (!posEls[j].value) continue;
-              payload.tyre_details.push({
-                position: parseInt(posEls[j].value, 10),
-                side:   sideEls[j] ? sideEls[j].value : 'outer',
-                damage: dmgEls[j] ? dmgEls[j].value : 'puncture'
-              });
-            }
-          }
-
-          if (errEl) errEl.style.display = 'none';
-          fetch('/incidents/inline-create', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json',
-                       'Accept': 'application/json' },
-            body: JSON.stringify(payload),
-            credentials: 'same-origin'
-          }).then(function (r) {
-            return r.json().then(function (j) {
-              if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
-              return j;
-            });
-          }).then(function () {
-            // Reload so the server-rendered card (with auto-save wiring)
-            // shows the new incident.
-            window.location.reload();
-          }).catch(function (e) {
-            if (errEl) {
-              errEl.textContent = e.message || 'Could not save incident.';
-              errEl.style.display = 'block';
-            } else {
-              alert('Could not save incident: ' + e.message);
-            }
-          });
-        });
-      })();
-
-            function bindPickersIn(root) {
+      function bindPickersIn(root) {
         if (!root) return;
 
         root.querySelectorAll('.tyre-picker').forEach(function (picker) {
@@ -1699,7 +1562,6 @@
                 cell.style.borderColor = '#d7dbe0';
                 cell.querySelector('.tyre-cell-detail').textContent = cell.dataset.side;
               } else {
-                // Side comes from the cell's own data-side attribute.
                 var side   = cell.dataset.side || 'outer';
                 var damage = (defaultsDamage && defaultsDamage.value) || 'puncture';
                 posInput.value = cell.dataset.pos;
@@ -1755,25 +1617,21 @@
         var saveTimers = new WeakMap();
 
         function formToBody(formEl) {
-  var params = new URLSearchParams();
-
-  formEl.querySelectorAll('input, select, textarea').forEach(function (field) {
-    if (!field.name || field.disabled) return;
-
-    if ((field.type === 'checkbox' || field.type === 'radio') &&
-        !field.checked) return;
-
-    if (field.tagName === 'SELECT' && field.multiple) {
-      Array.from(field.selectedOptions).forEach(function (option) {
-        params.append(field.name, option.value);
-      });
-    } else {
-      params.append(field.name, field.value);
-    }
-  });
-
-  return params.toString();
-}
+          var params = new URLSearchParams();
+          formEl.querySelectorAll('input, select, textarea').forEach(function (field) {
+            if (!field.name || field.disabled) return;
+            if ((field.type === 'checkbox' || field.type === 'radio') &&
+                !field.checked) return;
+            if (field.tagName === 'SELECT' && field.multiple) {
+              Array.from(field.selectedOptions).forEach(function (option) {
+                params.append(field.name, option.value);
+              });
+            } else {
+              params.append(field.name, field.value);
+            }
+          });
+          return params.toString();
+        }
 
         function flashSaved(formEl) {
           var card = formEl.closest('.incident-card');
@@ -1866,40 +1724,33 @@
         }
 
         function submit(formEl, closeAfterSave) {
-  var action = formEl.getAttribute('data-action');
-  if (!action) return Promise.resolve(false);
+          var action = formEl.getAttribute('data-action');
+          if (!action) return Promise.resolve(false);
 
-  return fetch(action, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded'
-    },
-    body: formToBody(formEl),
-    credentials: 'same-origin',
-    redirect: 'manual'
-  }).then(function (r) {
-
-    if (r.type === 'opaqueredirect' || r.ok || r.status === 0) {
-      flashSaved(formEl);
-
-      var incId = formEl.dataset.incidentId;
-
-      if (incId) refreshReadView(formEl, incId);
-
-      if (closeAfterSave && incId) {
-        window.toggleIncidentEdit(incId);
-      }
-
-      return true;
-    }
-
-    throw new Error('Incident save failed: HTTP ' + r.status);
-
-  }).catch(function (e) {
-    console.warn('incident save failed:', e);
-    return false;
-  });
-}
+          return fetch(action, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded'
+            },
+            body: formToBody(formEl),
+            credentials: 'same-origin',
+            redirect: 'manual'
+          }).then(function (r) {
+            if (r.type === 'opaqueredirect' || r.ok || r.status === 0) {
+              flashSaved(formEl);
+              var incId = formEl.dataset.incidentId;
+              if (incId) refreshReadView(formEl, incId);
+              if (closeAfterSave && incId) {
+                window.toggleIncidentEdit(incId);
+              }
+              return true;
+            }
+            throw new Error('Incident save failed: HTTP ' + r.status);
+          }).catch(function (e) {
+            console.warn('incident save failed:', e);
+            return false;
+          });
+        }
 
         function scheduleSave(formEl) {
           if (formEl.dataset.justOpened === '1') return;
@@ -1909,23 +1760,14 @@
         }
 
         document.querySelectorAll('.incident-edit-form').forEach(function (formEl) {
-
-  bindPickersIn(formEl);
-
-  // Automatically save changes when fields are modified.
-  formEl.addEventListener('input', function () {
-    scheduleSave(formEl);
-  });
-
-  formEl.addEventListener('change', function () {
-    scheduleSave(formEl);
-  });
-
-});
-
-// NOTE: the Done button was removed — auto-save persists changes on
-// every input, and the .incident-toggle-btn (labelled "Done" inside
-// the form) closes the form. No separate submit path is needed.
+          bindPickersIn(formEl);
+          formEl.addEventListener('input', function () {
+            scheduleSave(formEl);
+          });
+          formEl.addEventListener('change', function () {
+            scheduleSave(formEl);
+          });
+        });
       })();
     </script>
   {% endif %}
