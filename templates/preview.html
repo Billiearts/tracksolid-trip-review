@@ -1471,8 +1471,17 @@
             payload.severity = (form.querySelector('select[name="severity"]') || {}).value || '';
             payload.location_id = (form.querySelector('select[name="location_id"]') || {}).value || '';
           } else if (itype === 'breakdown') {
-            payload.issue_code = (form.querySelector('select[name="issue_code"]') || {}).value || '';
-            payload.location_id = (form.querySelector('select[name="location_id"]') || {}).value || '';
+            var issueels = form.queryselectorall('select[name="issue_code[]"]');
+            var locEls   = form.querySelectorAll('select[name="location_id[]"]');
+            var pairs    = [];
+            var n = math.max(issueels.length, locels.length);
+            for (var k = 0; k < n; k++) {
+              var ic = issueels[k] ? issueels[k].value : '';
+              var lc = locels[k]   ? locels[k].value   : '';
+              if (!ic && !lc) continue;
+              pairs.push({ issue_code: ic, location_id: lc });
+            }
+            payload.pairs = pairs;
           } else if (itype === 'out_of_fuel') {
             payload.quantity = parseInt((form.querySelector('.of-quantity-input') || {}).value || '0', 10) || 0;
             var times = form.querySelectorAll('input[name="of_time[]"]');

@@ -439,17 +439,9 @@
           </div>
         </div>
 
-        {# Breakdown #}
+        {# Breakdown — multi-pair, same picker as the report form #}
         <div class="no-inc-fields" data-itype="breakdown" hidden>
-          <div class="field">
-            <label>Issue</label>
-            <select name="issue_code">
-              <option value="">— pick one —</option>
-              {% for r in breakdown_issues %}
-                <option value="{{ r.code }}">{{ r.label }}</option>
-              {% endfor %}
-            </select>
-          </div>
+          {{ breakdown_pair_picker(breakdown_issues, locations) }}
         </div>
 
         {# Out of fuel #}
@@ -463,8 +455,8 @@
                          field_prefix='noinc') }}
         </div>
 
-        {# Location for non-out-of-fuel #}
-        <div class="no-inc-fields" data-itype="accident breakdown tyres_damaged" hidden>
+        {# Location for the single-row types only #}
+        <div class="no-inc-fields" data-itype="accident tyres_damaged" hidden>
           {{ location_picker(locations, None) }}
         </div>
 

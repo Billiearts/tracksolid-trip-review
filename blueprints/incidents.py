@@ -1130,6 +1130,69 @@ def inline_create():
     if incident_type == "tyres_damaged":
         tyre_details = body.get("tyre_details") or []
 
+    # Breakdown: the inline picker sends `pairs` (parallel arrays).
+    # Route through create_breakdown_batch — one row per pair.
+    if incident_type == "breakdown":
+        raw_pairs = body.get("pairs") or []
+        pairs: list[dict] = []
+        for p in raw_pairs:
+            if not isinstance(p, dict):
+                continue
+            c = (p.get("issue_code") or "").strip()
+            l = (p.get("location_id") or "").strip()
+            if not c and not l:
+                continue
+            pairs.append({"issue_code": c, "location_id": l})
+        try:
+            created = incidents_svc.create_breakdown_batch(
+                assignment_id=assignment_id,
+                truck_id=assignment["truck_id"],
+                imei=assignment["imei"],
+                driver_id=assignment["driver_id"],
+                pairs=pairs,
+                notes=notes,
+                reported_by=_caller_id(),
+            )
+        except incidents_svc.IncidentError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        for inc in created:
+            audit.record(
+                "incident.report",
+                target=(inc["truck_id"] or inc["imei"] or inc["id"]),
+                detail=(f"type=breakdown, "
+                        f"driver={inc['driver_id']}, "
+                        f"assignment={assignment_id} "
+                        f"(inline from preview)"),
+                meta={"incident_id": inc["id"],
+                      "assignment_id": assignment_id,
+                      "incident_type": "breakdown",
+                      "issue_code":   inc.get("issue_code") or None,
+                      "location_id":  inc.get("location_id"),
+                      "location_text": inc.get("location_text") or None,
+                      "driver_id":    inc.get("driver_id")},
+                severity="warning",
+            )
+
+        return jsonify({"incidents": [
+            {
+                "id":                 inc["id"],
+                "incident_type":      inc["incident_type"],
+                "severity":           inc["severity"],
+                "issue_code":         inc["issue_code"],
+                "issue_label":        inc.get("issue_label") or "",
+                "quantity":           inc["quantity"],
+                "out_of_fuel_events": inc.get("out_of_fuel_events") or [],
+                "tyre_details":       inc["tyre_details"],
+                "location_id":        inc["location_id"],
+                "location_text":      inc["location_text"],
+                "notes":              inc["notes"],
+                "reported_at":        (inc["reported_at"].isoformat()
+                                       if inc.get("reported_at") else None),
+            }
+            for inc in created
+        ]})
+
     try:
         incident = incidents_svc.create_incident(
             assignment_id=assignment_id,
