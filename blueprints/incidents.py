@@ -784,7 +784,7 @@ def _handle_report_post():
             pairs.append({"issue_code": c, "location_id": l})
         try:
             created = incidents_svc.create_breakdown_batch(
-                assignment_id=assignment_id,
+                assignment_id=assignment["assignment_id"],
                 truck_id=assignment["truck_id"],
                 imei=assignment["imei"],
                 driver_id=assignment["driver_id"],
@@ -834,7 +834,7 @@ def _handle_report_post():
 
     try:
         incident = incidents_svc.create_incident(
-            assignment_id=assignment_id,
+            assignment_id=assignment["assignment_id"],
             truck_id=assignment["truck_id"],
             imei=assignment["imei"],
             incident_type=incident_type,
@@ -1108,6 +1108,12 @@ def inline_create():
                       "assignment.")
         }), 400
 
+    # IMPORTANT: the resolver may have found the assignment from the
+    # IMEI, in which case the local `assignment_id` is still the empty
+    # string from the request body. Point it at the resolved id so the
+    # create_* calls below stamp the right assignment on the row.
+    assignment_id = assignment["assignment_id"]
+
     incident_type = (body.get("incident_type") or "").strip()
     if incident_type not in incidents_svc.INCIDENT_TYPES:
         return jsonify({"error": "Unknown incident type."}), 400
@@ -1126,7 +1132,7 @@ def inline_create():
             quantity = None
         of_events = body.get("out_of_fuel_events") or []
 
-        tyre_details = None
+    tyre_details = None
     if incident_type == "tyres_damaged":
         tyre_details = body.get("tyre_details") or []
 
@@ -1160,10 +1166,10 @@ def inline_create():
                 target=(inc["truck_id"] or inc["imei"] or inc["id"]),
                 detail=(f"type=breakdown, "
                         f"driver={inc['driver_id']}, "
-                        f"assignment={assignment_id} "
+                        f"assignment={assignment['assignment_id']} "
                         f"(inline from preview)"),
                 meta={"incident_id": inc["id"],
-                      "assignment_id": assignment_id,
+                      "assignment_id": assignment["assignment_id"],
                       "incident_type": "breakdown",
                       "issue_code":   inc.get("issue_code") or None,
                       "location_id":  inc.get("location_id"),
@@ -1210,34 +1216,15 @@ def inline_create():
     except incidents_svc.IncidentError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    try:
-        incident = incidents_svc.create_incident(
-            assignment_id=assignment_id,
-            truck_id=assignment["truck_id"],
-            imei=assignment["imei"],
-            incident_type=incident_type,
-            driver_id=assignment["driver_id"],
-            severity=severity,
-            issue_code=issue_code,
-            quantity=quantity,
-            out_of_fuel_events=of_events,
-            tyre_details=tyre_details,
-            location_id=location_id,
-            notes=notes,
-            reported_by=_caller_id(),
-        )
-    except incidents_svc.IncidentError as exc:
-        return jsonify({"error": str(exc)}), 400
-
     audit.record(
         "incident.report",
         target=(incident["truck_id"] or incident["imei"]
                 or incident["id"]),
         detail=(f"type={incident_type}, "
                 f"driver={incident['driver_id']}, "
-                f"assignment={assignment_id} (inline from preview)"),
+                f"assignment={assignment['assignment_id']} (inline from preview)"),
         meta={"incident_id": incident["id"],
-              "assignment_id": assignment_id,
+              "assignment_id": assignment["assignment_id"],
               "incident_type": incident_type,
               "severity":     incident.get("severity") or None,
               "issue_code":   incident.get("issue_code") or None,
