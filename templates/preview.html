@@ -1237,6 +1237,116 @@
         });
       })();
 
+      // ===================================================================
+      // Incident helpers — client-side card building for the no-reload
+      // inline-add flows. Mirrors templates/incidents/_macros.html.
+      // ===================================================================
+      function escapeIncHtml(s) {
+        return String(s == null ? '' : s)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+      function incidentTypeBadgeHtml(itype) {
+        var labels = {
+          accident: 'Accident', breakdown: 'Breakdown',
+          out_of_fuel: 'Out of fuel', tyres_damaged: 'Tyres damaged'
+        };
+        var colours = {
+          accident: '#a02525', breakdown: '#6b7280',
+          out_of_fuel: '#6b7280', tyres_damaged: '#6b7280'
+        };
+        return '<span style="display:inline-block;font-size:0.72rem;'
+          + 'padding:2px 8px;border-radius:10px;font-weight:600;color:#fff;'
+          + 'background:' + (colours[itype] || '#6b7280') + ';">'
+          + (labels[itype] || itype) + '</span>';
+      }
+      function incidentReadHtml(inc) {
+        var html = '';
+        if (inc.incident_type === 'accident') {
+          var sev = inc.severity || '';
+          var sevColour = (sev === 'major')
+            ? 'background:#fde7e7;color:#a02525;'
+            : 'background:#fff7e6;color:#8a5a00;';
+          html = 'Severity: ' + (sev
+            ? '<span style="display:inline-block;font-size:0.72rem;'
+              + 'padding:2px 8px;border-radius:10px;font-weight:600;'
+              + sevColour + '">' + sev.charAt(0).toUpperCase()
+              + sev.slice(1) + '</span>'
+            : '<span class="muted">—</span>');
+        } else if (inc.incident_type === 'breakdown') {
+          html = 'Issue: ' + escapeIncHtml(inc.issue_label || inc.issue_code || '');
+        } else if (inc.incident_type === 'out_of_fuel') {
+          html = 'Times ran out: <strong>'
+            + escapeIncHtml(String(inc.quantity || '—')) + '</strong>';
+          var evs = inc.out_of_fuel_events || [];
+          if (evs.length) {
+            html += '<ul style="margin:0.3rem 0 0;padding-left:1.1rem;'
+              + 'font-size:0.82rem;color:#4b5563;">';
+            evs.forEach(function (ev) {
+              var at = (ev.occurred_at || '').substring(0, 16).replace('T', ' ');
+              html += '<li>' + escapeIncHtml(at)
+                + (ev.location_text ? ' — ' + escapeIncHtml(ev.location_text) : '')
+                + '</li>';
+            });
+            html += '</ul>';
+          }
+        } else if (inc.incident_type === 'tyres_damaged') {
+          var td = inc.tyre_details || [];
+          html = td.length
+            ? td.map(function (t) {
+                return '<span style="display:inline-block;background:#f0f2f5;'
+                  + 'border-radius:4px;padding:1px 6px;margin-right:3px;'
+                  + 'font-size:0.78rem;white-space:nowrap;">#'
+                  + escapeIncHtml(String(t.position)) + ' '
+                  + String(t.side || '?').charAt(0).toUpperCase() + '/'
+                  + String(t.damage || '?').charAt(0).toUpperCase() + '</span>';
+              }).join('')
+            : '<span class="muted">—</span>';
+        }
+        if (inc.notes) {
+          html += '<div class="muted" style="font-size:0.82rem;'
+            + 'margin-top:0.25rem;white-space:pre-wrap;">'
+            + escapeIncHtml(inc.notes) + '</div>';
+        }
+        return html;
+      }
+      function buildIncidentCard(inc) {
+        var card = document.createElement('div');
+        card.className = 'incident-card';
+        card.id = 'inc-' + inc.id;
+        card.style.cssText =
+          'margin-bottom:0.75rem;padding:0.7rem 0.9rem;' +
+          'border:1px solid #e2e6ea;border-radius:6px;background:#fff;';
+
+        var header = document.createElement('div');
+        header.style.cssText =
+          'display:flex;justify-content:space-between;align-items:center;' +
+          'gap:0.6rem;flex-wrap:wrap;margin-bottom:0.5rem;';
+
+        var headerLeft = document.createElement('div');
+        headerLeft.innerHTML =
+          incidentTypeBadgeHtml(inc.incident_type) +
+          (inc.reported_at
+            ? '<span class="muted" style="font-size:0.82rem;margin-left:0.5rem;">'
+              + new Date(inc.reported_at).toISOString().slice(0, 16).replace('T', ' ')
+              + '</span>'
+            : '') +
+          '<span class="muted incident-location-tag" '
+            + 'style="font-size:0.82rem;margin-left:0.5rem;">'
+            + (inc.location_text ? '@ ' + escapeIncHtml(inc.location_text) : '')
+            + '</span>';
+        header.appendChild(headerLeft);
+        card.appendChild(header);
+
+        var read = document.createElement('div');
+        read.className = 'incident-read';
+        read.id = 'inc-read-' + inc.id;
+        read.innerHTML = incidentReadHtml(inc);
+        card.appendChild(read);
+
+        return card;
+      }
+
       // -------- Incidents: toggle by incident id ----------------------
       window.toggleIncidentEdit = function (incidentId) {
         var formEl = document.getElementById('inc-form-' + incidentId);
@@ -1273,7 +1383,7 @@
 
       // "Add another breakdown" (preview card) — client-side card, saved
       // as a sibling row once the user picks issue + location and clicks
-      // Save (design decision b: no empty rows).
+      // Save. No reload — the new card is inserted client-side.
       document.addEventListener('click', function (ev) {
         var btn = ev.target.closest && ev.target.closest('.incident-add-sibling-btn');
         if (!btn) return;
@@ -1337,9 +1447,15 @@
                 throw new Error(j.error || ('HTTP ' + r.status));
               });
               return r.json();
-            }).then(function () {
+            }).then(function (j) {
+              var inc = j.incident || {};
+              // Insert a real card for the new sibling, right after the
+              // parent card, without reloading. (Previously this did
+              // window.location.reload() which could land on a
+              // different worker and show "Preview expired.")
+              var newCard = buildIncidentCard(inc);
               wrapper.remove();
-              window.location.reload();
+              cardsRoot.insertBefore(newCard, parentCard.nextSibling);
             }).catch(function (e) {
               alert('Could not save breakdown: ' + e.message);
               saveBtn.disabled = false;
@@ -1385,10 +1501,6 @@
       });
 
       // ---- Inline incident create — binds every .no-inc-picker-root ----
-      // There can be two pickers on the page: the zero-incident picker
-      // and the "+ Add another incident" picker inside editable_incidents.
-      // Both use the same macro (with different ID suffixes), so we bind
-      // all of them by class rather than by ID.
       (function () {
         document.querySelectorAll('.no-inc-picker-root').forEach(function (picker) {
           var wrap   = picker.querySelector('.no-inc-form-wrap');
@@ -1512,8 +1624,30 @@
                 if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
                 return j;
               });
-            }).then(function () {
-              window.location.reload();
+            }).then(function (j) {
+              var newCards = [];
+              if (j && Array.isArray(j.incidents)) {
+                newCards = j.incidents;
+              } else if (j && j.incident) {
+                newCards = [j.incident];
+              }
+              if (!newCards.length) {
+                throw new Error('Response had no incident data.');
+              }
+              var cardList = document.getElementById('incident-cards');
+              if (!cardList) {
+                cardList = document.createElement('div');
+                cardList.id = 'incident-cards';
+                cardList.style.cssText =
+                  'border:1px solid #e2e6ea;border-radius:6px;' +
+                  'padding:0.7rem;background:#fbfcfd;';
+                picker.parentElement.insertBefore(cardList, picker);
+              }
+              newCards.forEach(function (inc) {
+                cardList.appendChild(buildIncidentCard(inc));
+              });
+              wrap.hidden = true;
+              if (typeF) typeF.value = '';
             }).catch(function (e) {
               if (errEl) {
                 errEl.textContent = e.message || 'Could not save incident.';
@@ -1527,9 +1661,6 @@
       })();
 
       // ---- "+ Add another incident" toggle (inside editable_incidents) ----
-      // Reveals the inline picker — no navigation, no new page. The user
-      // picks the incident type they want to record, fills the fields,
-      // and Save POSTs to /incidents/inline-create.
       document.addEventListener('click', function (ev) {
         var btn = ev.target.closest && ev.target.closest('.add-more-inc-btn');
         if (!btn) return;
@@ -1650,46 +1781,7 @@
         }
 
         function readViewHtml(inc) {
-          var html = '';
-          if (inc.incident_type === 'accident') {
-            var sev = inc.severity || '';
-            var sevColour = (sev === 'major')
-              ? 'background:#fde7e7;color:#a02525;'
-              : 'background:#fff7e6;color:#8a5a00;';
-            var sevHtml = sev
-              ? '<span style="display:inline-block;font-size:0.72rem;padding:2px 8px;border-radius:10px;font-weight:600;' + sevColour + '">'
-                + sev.charAt(0).toUpperCase() + sev.slice(1) + '</span>'
-              : '<span class="muted">—</span>';
-            html = 'Severity: ' + sevHtml;
-          } else if (inc.incident_type === 'breakdown') {
-            html = 'Issue: ' + (inc.issue_label || inc.issue_code || '');
-          } else if (inc.incident_type === 'out_of_fuel') {
-            html = 'Times ran out: <strong>' + (inc.quantity || '—') + '</strong>';
-            var evs = inc.out_of_fuel_events || [];
-            if (evs.length) {
-              html += '<ul style="margin:0.3rem 0 0;padding-left:1.1rem;'
-                    + 'font-size:0.82rem;color:#4b5563;">';
-              evs.forEach(function (ev) {
-                var at = (ev.occurred_at || '').substring(0, 16).replace('T', ' ');
-                html += '<li>' + at
-                      + (ev.location_text ? ' — ' + ev.location_text : '')
-                      + '</li>';
-              });
-              html += '</ul>';
-            }
-          } else if (inc.incident_type === 'tyres_damaged') {
-            var td = inc.tyre_details || [];
-            html = td.length
-              ? td.map(function (t) {
-                  return '<span style="display:inline-block;background:#f0f2f5;border-radius:4px;padding:1px 6px;margin-right:3px;font-size:0.78rem;white-space:nowrap;" title="axle ' + t.position + ' · ' + t.side + ' · ' + t.damage + '">#'
-                    + t.position + ' ' + (t.side||'?').charAt(0).toUpperCase() + '/' + (t.damage||'?').charAt(0).toUpperCase() + '</span>';
-                }).join('')
-              : '<span class="muted">—</span>';
-          }
-          if (inc.notes) {
-            html += '<div class="muted" style="font-size:0.82rem;margin-top:0.25rem;white-space:pre-wrap;">' + inc.notes + '</div>';
-          }
-          return html;
+          return incidentReadHtml(inc);
         }
 
         function refreshReadView(formEl, incidentId) {
