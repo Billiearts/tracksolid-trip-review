@@ -143,6 +143,56 @@
 {%- endmacro %}
 
 
+{# Multi-entry breakdown picker — used by /incidents/report.
+   Renders N issue+location pairs. Each pair submits issue_code[]
+   and location_id[] (parallel arrays). The JS appends rows; the
+   server's create_breakdown_batch handles them all at once. #}
+{% macro breakdown_pair_picker(breakdown_issues, locations) -%}
+  <div class="breakdown-pairs" id="breakdown-pairs">
+    <div class="breakdown-pair"
+         style="padding:0.65rem 0.75rem;margin-bottom:0.55rem;
+                background:#f7f9fb;border:1px solid #e2e6ea;
+                border-radius:6px;display:grid;
+                grid-template-columns:1fr 1fr auto;gap:0.6rem;
+                align-items:end;">
+      <div class="field" style="margin:0;">
+        <label>Issue</label>
+        <select name="issue_code[]" required style="width:100%;">
+          <option value="">— pick one —</option>
+          {% for r in breakdown_issues %}
+            <option value="{{ r.code }}">{{ r.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" style="margin:0;">
+        <label>Where?</label>
+        <select name="location_id[]" required style="width:100%;">
+          <option value="">— pick a location —</option>
+          {% for loc in locations %}
+            <option value="{{ loc.id }}">{{ loc.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <button type="button" class="btn-edit breakdown-pair-remove"
+                style="display:none;" title="Remove this entry">
+          ×
+        </button>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:0.25rem;">
+    <button type="button" class="btn-edit" id="breakdown-add-pair">
+      + Add another breakdown
+    </button>
+  </div>
+  <p class="muted" style="font-size:0.78rem;margin:0.5rem 0 0;">
+    Each entry becomes its own incident record. Use
+    &ldquo;+ Add another breakdown&rdquo; to log several at once.
+  </p>
+{%- endmacro %}
+
+
 {# Tyre picker — grouped by Front / Hippo / Trailer. #}
 {% macro tyre_picker(tyre_details, layout, damages, field_prefix='') -%}
   {%- set details = tyre_details or [] -%}
@@ -318,6 +368,127 @@
 {%- endmacro %}
 
 
+{# Render the incident area when the trip has no incidents yet.
+   No nested <form> — the macro is rendered inside an outer <form>
+   (export-form / edit-meta-form), and nested forms are invalid HTML
+   (browsers silently drop the inner <form>, which breaks the JS).
+   So this uses a <div id="no-inc-form"> and a plain button; the JS
+   collects the named fields and POSTs JSON to /incidents/inline-create. #}
+{% macro no_incidents_picker(assignment_id,
+                              imei='',
+                              trip_start='',
+                              trip_end='',
+                              breakdown_issues=None, locations=None,
+                              severities=None, tyre_layout=None,
+                              tyre_damages=None, quantity_max=10) -%}
+  {%- set breakdown_issues = breakdown_issues or [] -%}
+  {%- set locations = locations or [] -%}
+  {%- set severities = severities or ['minor','major'] -%}
+  {%- set tyre_layout = tyre_layout or [] -%}
+  {%- set tyre_damages = tyre_damages or ['blast','puncture','worn'] -%}
+  <div class="field" id="no-incidents-picker"
+       data-assignment-id="{{ assignment_id or '' }}"
+       data-imei="{{ imei or '' }}"
+       data-trip-start="{{ trip_start or '' }}"
+       data-trip-end="{{ trip_end or '' }}"
+       style="background:#f5f7fa;border:1px dashed #c7ddf3;
+              border-radius:6px;padding:0.85rem 0.9rem;">
+    <p class="muted" style="margin:0 0 0.6rem;font-size:0.85rem;">
+      No incidents logged for this trip yet. Pick one to log it.
+    </p>
+
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.6rem;">
+      <button type="button" class="btn-download no-inc-type-btn"
+              data-itype="accident"
+              style="background:#1e5f9e;">+ Log an accident</button>
+      <button type="button" class="btn-download no-inc-type-btn"
+              data-itype="breakdown"
+              style="background:#1e5f9e;">+ Log a breakdown</button>
+      <button type="button" class="btn-download no-inc-type-btn"
+              data-itype="out_of_fuel"
+              style="background:#1e5f9e;">+ Log out-of-fuel</button>
+      <button type="button" class="btn-download no-inc-type-btn"
+              data-itype="tyres_damaged"
+              style="background:#1e5f9e;">+ Log damaged tyres</button>
+    </div>
+
+    <div id="no-inc-form-wrap" hidden
+         style="margin-top:0.5rem;padding:0.7rem 0.8rem;
+                background:#fff;border:1px solid #e2e6ea;
+                border-radius:6px;">
+      <div style="display:flex;justify-content:space-between;
+                  align-items:center;margin-bottom:0.5rem;">
+        <strong class="no-inc-form-title" style="font-size:0.9rem;"></strong>
+        <button type="button" id="no-inc-cancel"
+                class="btn-edit" style="padding:2px 8px;">Cancel</button>
+      </div>
+
+      <div id="no-inc-form">
+        <input type="hidden" name="incident_type" id="no-inc-type-field">
+
+        {# Accident #}
+        <div class="no-inc-fields" data-itype="accident" hidden>
+          <div class="field">
+            <label>Severity</label>
+            <select name="severity">
+              <option value="">— pick one —</option>
+              {% for s in severities %}
+                <option value="{{ s }}">{{ s|capitalize }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        {# Breakdown #}
+        <div class="no-inc-fields" data-itype="breakdown" hidden>
+          <div class="field">
+            <label>Issue</label>
+            <select name="issue_code">
+              <option value="">— pick one —</option>
+              {% for r in breakdown_issues %}
+                <option value="{{ r.code }}">{{ r.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        {# Out of fuel #}
+        <div class="no-inc-fields" data-itype="out_of_fuel" hidden>
+          {{ out_of_fuel_events_picker([], None, quantity_max, locations) }}
+        </div>
+
+        {# Tyres #}
+        <div class="no-inc-fields" data-itype="tyres_damaged" hidden>
+          {{ tyre_picker([], tyre_layout, tyre_damages,
+                         field_prefix='noinc') }}
+        </div>
+
+        {# Location for non-out-of-fuel #}
+        <div class="no-inc-fields" data-itype="accident breakdown tyres_damaged" hidden>
+          {{ location_picker(locations, None) }}
+        </div>
+
+        <div class="field">
+          <label>Notes</label>
+          <textarea name="notes" rows="2"
+                    placeholder="What happened, and any immediate actions."></textarea>
+        </div>
+
+        <div id="no-inc-error" class="flash error"
+             style="display:none;margin:0.4rem 0 0;font-size:0.82rem;"></div>
+
+        <div style="display:flex;gap:0.4rem;justify-content:flex-end;
+                    margin-top:0.5rem;">
+          <button type="button" id="no-inc-save"
+                  class="btn-download"
+                  style="background:#2b8a3e;">Save incident</button>
+        </div>
+      </div>
+    </div>
+  </div>
+{%- endmacro %}
+
+
 {% macro editable_incidents(incidents,
                             incident_types, severities,
                             tyre_layout, tyre_damages,
@@ -419,12 +590,18 @@
               {% endfor %}
             </select>
           </div>
-          <div style="margin:0.35rem 0 0.6rem;display:flex;justify-content:flex-end;">
+          <div style="margin:0.35rem 0 0.6rem;display:flex;justify-content:flex-end;gap:0.4rem;">
             <button type="button"
-                    class="btn-edit incident-add-another-btn"
-                    data-assignment-id="{{ inc.assignment_id }}"
-                    data-incident-type="breakdown">
+                    class="btn-edit incident-add-sibling-btn"
+                    data-parent-incident-id="{{ inc.id }}">
               + Add another breakdown
+            </button>
+            <button type="button"
+                    class="btn-edit incident-delete-btn"
+                    data-incident-id="{{ inc.id }}"
+                    data-incident-type="breakdown"
+                    style="color:#a02525;border-color:#e2b3b3;">
+              Delete
             </button>
           </div>
         {% elif inc.incident_type == 'out_of_fuel' %}
@@ -446,6 +623,15 @@
         </div>
 
         <div style="display:flex;gap:0.4rem;justify-content:flex-end;">
+          {% if inc.incident_type != 'breakdown' %}
+            <button type="button"
+                    class="btn-edit incident-delete-btn"
+                    data-incident-id="{{ inc.id }}"
+                    data-incident-type="{{ inc.incident_type }}"
+                    style="color:#a02525;border-color:#e2b3b3;">
+              Delete this incident
+            </button>
+          {% endif %}
           <button type="button" class="btn-edit incident-toggle-btn"
                   data-incident-id="{{ inc.id }}">
             Done

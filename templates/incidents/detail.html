@@ -138,6 +138,35 @@
 
       <button type="submit">Save changes</button>
     </form>
+
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;
+                margin-top:0.75rem;padding-top:0.75rem;
+                border-top:1px solid #eef2f8;">
+      {% if incident.incident_type == 'breakdown' %}
+        <a class="btn-edit" style="text-decoration:none;"
+           href="{{ url_for('incidents.report',
+                            assignment_id=incident.assignment_id,
+                            incident_type_hint='breakdown',
+                            return_to=request.path) }}">
+          + Add another breakdown
+        </a>
+      {% endif %}
+      <form method="post"
+            action="{{ url_for('incidents.delete',
+                               incident_id=incident.id) }}"
+            style="margin:0;"
+            onsubmit="return confirm('{% if incident.incident_type == 'breakdown' %}Delete this breakdown record?{% else %}Delete this incident record?{% endif %}');">
+        <button type="submit"
+                class="btn-edit"
+                style="color:#a02525;border-color:#e2b3b3;">
+          {% if incident.incident_type == 'breakdown' %}
+            Delete this breakdown
+          {% else %}
+            Delete this incident
+          {% endif %}
+        </button>
+      </form>
+    </div>
   </details>
 </div>
 

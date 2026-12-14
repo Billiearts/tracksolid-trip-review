@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "incidents/_macros.html" import
-     tyre_picker, out_of_fuel_events_picker, location_picker, hold_badge %}
+     tyre_picker, out_of_fuel_events_picker, location_picker, hold_badge,
+     breakdown_pair_picker %}
 
 {% block heading %}Report an incident{% endblock %}
 
@@ -106,21 +107,7 @@
     </div>
 
     <div class="type-fields" data-type="breakdown" hidden>
-      <div class="field">
-        <label for="issue-code">Issue</label>
-        <input type="text" id="issue-code" name="issue_code"
-               placeholder="Type to search issues…"
-               autocomplete="off">
-        <ul id="issue-options"
-            style="list-style:none;margin:0.35rem 0 0;padding:0;
-                   max-height:220px;overflow-y:auto;
-                   border:1px solid #d7dbe0;border-radius:6px;
-                   background:#fff;" hidden></ul>
-        {% set _roles = session.get('extra_roles') or [] %}
-        {% if session.get('role') in ('admin', 'super_admin')
-              or 'incidents_manage_codes' in _roles %}
-        {% endif %}
-      </div>
+      {{ breakdown_pair_picker(breakdown_issues, locations) }}
     </div>
 
     <div class="type-fields" data-type="out_of_fuel" hidden>
@@ -131,7 +118,7 @@
       {{ tyre_picker([], tyre_layout, tyre_damages) }}
     </div>
 
-    <div class="type-fields" data-type="accident breakdown tyres_damaged" hidden>
+    <div class="type-fields" data-type="accident tyres_damaged" hidden>
       {{ location_picker(locations, None) }}
     </div>
 
@@ -429,6 +416,49 @@
     qtyInput.addEventListener('change', rebuild);
   }
   document.querySelectorAll('.of-events').forEach(syncOutOfFuelRows);
+
+  // -------------------------------------------------------------------
+  // Breakdown pairs — "+ Add another / × Remove" (client-side only;
+  // all pairs submit together, server creates N rows in one batch).
+  // -------------------------------------------------------------------
+  (function () {
+    var container = document.getElementById('breakdown-pairs');
+    var addBtn    = document.getElementById('breakdown-add-pair');
+    if (!container || !addBtn) return;
+
+    function refreshRemoveVisibility() {
+      var pairs = container.querySelectorAll('.breakdown-pair');
+      pairs.forEach(function (pair, idx) {
+        var rm = pair.querySelector('.breakdown-pair-remove');
+        if (rm) rm.style.display = (pairs.length > 1 && idx > 0)
+                                    ? '' : 'none';
+      });
+    }
+
+    addBtn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      var first = container.querySelector('.breakdown-pair');
+      if (!first) return;
+      var clone = first.cloneNode(true);
+      clone.querySelectorAll('select').forEach(function (s) { s.value = ''; });
+      container.appendChild(clone);
+      refreshRemoveVisibility();
+    });
+
+    container.addEventListener('click', function (ev) {
+      var rm = ev.target.closest('.breakdown-pair-remove');
+      if (!rm) return;
+      ev.preventDefault();
+      var pair = rm.closest('.breakdown-pair');
+      if (!pair) return;
+      // Never remove the last remaining pair.
+      if (container.querySelectorAll('.breakdown-pair').length <= 1) return;
+      pair.remove();
+      refreshRemoveVisibility();
+    });
+
+    refreshRemoveVisibility();
+  })();
 })();
 </script>
 

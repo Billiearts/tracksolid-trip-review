@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "incidents/_macros.html" import
      incident_type_badge, severity_badge, tyre_summary,
-     editable_incidents %}
+     editable_incidents, no_incidents_picker %}
 
 {% block body_class %}{% if not loading and computed.history %}wide{% endif %}{% endblock %}
 
@@ -541,45 +541,18 @@
                        action_urls=action_urls) }}
                 </div>
               </div>
-            {% else %}
-              {# No structured incidents — offer the same UI as the
-                 Incidents tab. #}
-              <div class="field" style="background:#f5f7fa;border:1px dashed #c7ddf3;
-                                        border-radius:6px;padding:0.7rem 0.9rem;">
-                <p class="muted" style="margin:0 0 0.5rem;font-size:0.85rem;">
-                  No structured incident logged for this trip. Log one
-                  on the Incidents tab — it will show up here after saving.
-                </p>
-                <a class="btn-download"
-                   href="{{ url_for('incidents.report') }}"
-                   style="background:#1e5f9e;text-decoration:none;">
-                  + Add incident
-                </a>
-              </div>
-              <div class="field">
-                <label for="meta_out_of_fuel">Out of fuel event</label>
-                <input type="text" id="meta_out_of_fuel" name="meta_out_of_fuel"
-                       value="{{ m.out_of_fuel or '' }}"
-                       placeholder="e.g. 0, 1, None">
-              </div>
-              <div class="field">
-                <label for="meta_accidents">Accidents</label>
-                <input type="text" id="meta_accidents" name="meta_accidents"
-                       value="{{ m.accidents or '' }}"
-                       placeholder="e.g. 0, 1, None">
-              </div>
-              <div class="field">
-                <label for="meta_tyres">Tyres damaged</label>
-                <input type="text" id="meta_tyres" name="meta_tyres"
-                       value="{{ m.tyres_damaged or '' }}"
-                       placeholder="e.g. 0, 1, None">
-              </div>
-              <div class="field">
-                <label for="meta_breakdown">Breakdown</label>
-                <input type="text" id="meta_breakdown" name="meta_breakdown"
-                       value="{{ m.breakdown or '' }}"
-                       placeholder="e.g. 0, 1, None">
-              </div>
+                        {% else %}
+              {{ no_incidents_picker(
+                   assignment_id=(c.assignment_id if c.assignment_id is defined else ''),
+                   imei=(c.imei if c.imei is defined else ''),
+                   trip_start=(c.trip_start.isoformat() if c.trip_start else ''),
+                   trip_end=(c.trip_end.isoformat() if c.trip_end else ''),
+                   breakdown_issues=incident_breakdown_issues,
+                   locations=incident_locations,
+                   severities=['minor','major'],
+                   tyre_layout=tyre_layout,
+                   tyre_damages=['blast','puncture','worn'],
+                   quantity_max=10) }}
             {% endif %}
 
             <div class="field">
@@ -591,6 +564,66 @@
               <label for="meta_maintenance_issues">Maintenance</label>
               <textarea id="meta_maintenance_issues" name="meta_maintenance_issues" rows="3"
                         placeholder="Mechanical issues, maintenance notes…">{{ m.maintenance_issues or '' }}</textarea>
+            </div>
+
+            <div class="field signature-field">
+              <label>Driver's Signature</label>
+              {% if m.signature %}
+                <div style="margin: 0.25rem 0 0.6rem; font-size: 0.82rem; color: #666;">
+                  Current signature:
+                  {% if m.signature_kind == 'image' and m.signature.startswith('data:image/') %}
+                    <div style="margin-top: 0.4rem; background: #fff; border: 1px solid #d7dbe0; border-radius: 4px; padding: 0.25rem; display: inline-block;">
+                      <img src="{{ m.signature }}" alt="signature"
+                           style="display: block; max-width: 220px; max-height: 70px;">
+                    </div>
+                  {% else %}
+                    <span style="font-family: 'Brush Script MT', cursive; font-size: 1.4rem; color: #1e5f9e;">
+                      {{ m.signature }}
+                    </span>
+                  {% endif %}
+                </div>
+              {% endif %}
+              <div class="signature-pad" data-sig-pad="driver">
+                <canvas class="sig-canvas" width="640" height="160"></canvas>
+                <button type="button" class="signature-clear" data-sig-clear>Clear</button>
+              </div>
+              <input type="hidden" name="meta_signature" id="meta_signature">
+              <input type="hidden" name="meta_signature_kind" id="meta_signature_kind"
+                     value="image">
+              <p class="muted" style="font-size: 0.78rem; margin: 0.35rem 0 0;">
+                Draw with mouse, stylus, or finger. Leave blank to keep the
+                existing signature (or none).
+              </p>
+            </div>
+
+            <div class="field signature-field">
+              <label>Officer's Signature</label>
+              {% if m.officer_signature %}
+                <div style="margin: 0.25rem 0 0.6rem; font-size: 0.82rem; color: #666;">
+                  Current signature:
+                  {% if m.officer_signature_kind == 'image' and m.officer_signature.startswith('data:image/') %}
+                    <div style="margin-top: 0.4rem; background: #fff; border: 1px solid #d7dbe0; border-radius: 4px; padding: 0.25rem; display: inline-block;">
+                      <img src="{{ m.officer_signature }}" alt="officer signature"
+                           style="display: block; max-width: 220px; max-height: 70px;">
+                    </div>
+                  {% else %}
+                    <span style="font-family: 'Brush Script MT', cursive; font-size: 1.4rem; color: #1e5f9e;">
+                      {{ m.officer_signature }}
+                    </span>
+                  {% endif %}
+                </div>
+              {% endif %}
+              <div class="signature-pad" data-sig-pad="officer">
+                <canvas class="sig-canvas" width="640" height="160"></canvas>
+                <button type="button" class="signature-clear" data-sig-clear>Clear</button>
+              </div>
+              <input type="hidden" name="meta_officer_signature" id="meta_officer_signature">
+              <input type="hidden" name="meta_officer_signature_kind"
+                     id="meta_officer_signature_kind" value="image">
+              <p class="muted" style="font-size: 0.78rem; margin: 0.35rem 0 0;">
+                Signed by the reviewing officer. Leave blank to keep the
+                existing signature (or none).
+              </p>
             </div>
 
             <button type="submit">
@@ -687,40 +720,17 @@
                 </div>
               </div>
             {% else %}
-              {# No structured incidents — offer the same UI as the
-                 Incidents tab. #}
-              <div class="field" style="background:#f5f7fa;border:1px dashed #c7ddf3;
-                                        border-radius:6px;padding:0.7rem 0.9rem;">
-                <p class="muted" style="margin:0 0 0.5rem;font-size:0.85rem;">
-                  No structured incident logged for this trip. Log one
-                  on the Incidents tab — it will show up here after saving.
-                </p>
-                <a class="btn-download"
-                   href="{{ url_for('incidents.report') }}"
-                   style="background:#1e5f9e;text-decoration:none;">
-                  + Add incident
-                </a>
-              </div>
-              <div class="field">
-                <label for="meta_out_of_fuel">Out of fuel event</label>
-                <input type="text" id="meta_out_of_fuel" name="meta_out_of_fuel"
-                       placeholder="e.g. 0, 1, None">
-              </div>
-              <div class="field">
-                <label for="meta_accidents">Accidents</label>
-                <input type="text" id="meta_accidents" name="meta_accidents"
-                       placeholder="e.g. 0, 1, None">
-              </div>
-              <div class="field">
-                <label for="meta_tyres">Tyres damaged</label>
-                <input type="text" id="meta_tyres" name="meta_tyres"
-                       placeholder="e.g. 0, 1, None">
-              </div>
-              <div class="field">
-                <label for="meta_breakdown">Breakdown</label>
-                <input type="text" id="meta_breakdown" name="meta_breakdown"
-                       placeholder="e.g. 0, 1, None">
-              </div>
+              {{ no_incidents_picker(
+                   assignment_id=(c.assignment_id if c.assignment_id is defined else ''),
+                   imei=(c.imei if c.imei is defined else ''),
+                   trip_start=(c.trip_start.isoformat() if c.trip_start else ''),
+                   trip_end=(c.trip_end.isoformat() if c.trip_end else ''),
+                   breakdown_issues=incident_breakdown_issues,
+                   locations=incident_locations,
+                   severities=['minor','major'],
+                   tyre_layout=tyre_layout,
+                   tyre_damages=['blast','puncture','worn'],
+                   quantity_max=10) }}
             {% endif %}
 
             <div class="field">
@@ -732,6 +742,35 @@
               <label for="meta_maintenance_issues">Maintenance</label>
               <textarea id="meta_maintenance_issues" name="meta_maintenance_issues" rows="3"
                         placeholder="Mechanical issues, maintenance notes…"></textarea>
+            </div>
+
+            <div class="field signature-field">
+              <label>Driver's Signature</label>
+              <div class="signature-pad" data-sig-pad="driver">
+                <canvas class="sig-canvas" width="640" height="160"></canvas>
+                <button type="button" class="signature-clear" data-sig-clear>Clear</button>
+              </div>
+              <input type="hidden" name="meta_signature" id="meta_signature">
+              <input type="hidden" name="meta_signature_kind" id="meta_signature_kind"
+                     value="image">
+              <p class="muted" style="font-size: 0.78rem; margin: 0.35rem 0 0;">
+                Draw with mouse, stylus, or finger. Leave blank to skip.
+              </p>
+            </div>
+
+            <div class="field signature-field">
+              <label>Officer's Signature</label>
+              <div class="signature-pad" data-sig-pad="officer">
+                <canvas class="sig-canvas" width="640" height="160"></canvas>
+                <button type="button" class="signature-clear" data-sig-clear>Clear</button>
+              </div>
+              <input type="hidden" name="meta_officer_signature"
+                     id="meta_officer_signature">
+              <input type="hidden" name="meta_officer_signature_kind"
+                     id="meta_officer_signature_kind" value="image">
+              <p class="muted" style="font-size: 0.78rem; margin: 0.35rem 0 0;">
+                Signed by the reviewing officer. Leave blank to skip.
+              </p>
             </div>
 
             <button type="submit">Export this trip</button>
@@ -900,15 +939,25 @@
         max-width: 640px;
       }
       .signature-pad .sig-canvas {
-        display: block; width: 100%; height: auto;
-        aspect-ratio: 4 / 1; touch-action: none;
-        cursor: crosshair; border-radius: 6px;
+        display: block;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 4 / 1;
+        touch-action: none;
+        cursor: crosshair;
+        border-radius: 6px;
       }
       .signature-pad .signature-clear {
-        position: absolute; top: 4px; right: 4px;
-        background: rgba(255,255,255,0.9); color: #a02525;
-        border: 1px solid #e2b3b3; border-radius: 4px;
-        font-size: 0.75rem; padding: 2px 8px; cursor: pointer;
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        background: rgba(255,255,255,0.9);
+        color: #a02525;
+        border: 1px solid #e2b3b3;
+        border-radius: 4px;
+        font-size: 0.75rem;
+        padding: 2px 8px;
+        cursor: pointer;
       }
       .signature-pad .signature-clear:hover { background: #fde7e7; }
     </style>
@@ -1220,24 +1269,264 @@
         window.toggleIncidentEdit(btn.getAttribute('data-incident-id'));
       });
 
-      // "Add another breakdown" button — redirects to the report page
-      // pre-scoped to the same assignment, with the current path as
-      // return_to. This lets the user add a second incident without
-      // breaking the one-row-per-incident model.
+      // "Add another breakdown" (preview card) — client-side card,
+      // saved as a sibling row only once the user picks issue +
+      // location and clicks Done (design decision b: no empty rows).
       document.addEventListener('click', function (ev) {
-        var btn = ev.target.closest && ev.target.closest('.incident-add-another-btn');
+        var btn = ev.target.closest && ev.target.closest('.incident-add-sibling-btn');
         if (!btn) return;
         ev.preventDefault();
         ev.stopPropagation();
-        var assignmentId = btn.getAttribute('data-assignment-id') || '';
-        var itype        = btn.getAttribute('data-incident-type') || '';
-        var returnTo     = window.location.pathname + window.location.search;
-        var url = '/incidents/report?'
-                + 'assignment_id=' + encodeURIComponent(assignmentId)
-                + '&incident_type_hint=' + encodeURIComponent(itype)
-                + '&return_to=' + encodeURIComponent(returnTo);
-        window.location.href = url;
+        var parentId = btn.getAttribute('data-parent-incident-id') || '';
+        if (!parentId) return;
+
+        var cardsRoot = btn.closest('.incident-card').parentElement;
+        var parentCard = document.getElementById('inc-' + parentId);
+        var originalForm = document.getElementById('inc-form-' + parentId);
+        if (!cardsRoot || !originalForm) return;
+
+        // Build a fresh client-side card by cloning the parent's
+        // edit form, clearing the selects, and marking it "new".
+        var tmpId = 'tmp-' + Math.random().toString(36).slice(2, 10);
+        var wrapper = document.createElement('div');
+        wrapper.className = 'incident-card';
+        wrapper.id = 'inc-' + tmpId;
+        wrapper.dataset.newSibling = '1';
+        wrapper.dataset.parentIncidentId = parentId;
+
+        var clone = originalForm.cloneNode(true);
+        clone.id = 'inc-form-' + tmpId;
+        clone.dataset.newSibling = '1';
+        clone.dataset.parentIncidentId = parentId;
+        // Remove auto-save wiring for the temporary card.
+        clone.removeAttribute('data-action');
+        clone.querySelectorAll('select').forEach(function (s) { s.value = ''; });
+        clone.querySelectorAll('textarea').forEach(function (t) { t.value = ''; });
+        // Remove the parent's add-sibling/delete buttons from the clone.
+        clone.querySelectorAll('.incident-add-sibling-btn, .incident-delete-btn')
+             .forEach(function (b) { b.remove(); });
+        // Open the card immediately.
+        clone.style.setProperty('display', 'block', 'important');
+        clone.setAttribute('data-open', '1');
+
+        // Drop the Done button (its handler targets real incidents);
+        // replace with a Save button that POSTs add-sibling.
+        var doneBtn = clone.querySelector('.incident-toggle-btn');
+        if (doneBtn) {
+          var saveBtn = document.createElement('button');
+          saveBtn.type = 'button';
+          saveBtn.className = 'btn-edit incident-save-sibling-btn';
+          saveBtn.textContent = 'Save this breakdown';
+          saveBtn.addEventListener('click', function () {
+            var issueSel = clone.querySelector('select[name="issue_code"]');
+            var locSel   = clone.querySelector('select[name="location_id"]');
+            var notesEl  = clone.querySelector('textarea[name="notes"]');
+            var issue = issueSel ? issueSel.value : '';
+            var loc   = locSel   ? locSel.value   : '';
+            if (!issue || !loc) {
+              alert('Pick an issue and a location first.');
+              return;
+            }
+            saveBtn.disabled = true;
+            fetch('/incidents/' + encodeURIComponent(parentId) + '/add-sibling', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                issue_code: issue,
+                location_id: loc,
+                notes: notesEl ? notesEl.value : ''
+              }),
+              credentials: 'same-origin'
+            }).then(function (r) {
+              if (!r.ok) return r.json().then(function (j) {
+                throw new Error(j.error || ('HTTP ' + r.status));
+              });
+              return r.json();
+            }).then(function (j) {
+              var inc = j.incident || {};
+              // Swap the temporary card for a real one keyed by the
+              // server-assigned id, then reload the page so the
+              // server-rendered card (with auto-save wiring) is used.
+              wrapper.remove();
+              window.location.reload();
+            }).catch(function (e) {
+              alert('Could not save breakdown: ' + e.message);
+              saveBtn.disabled = false;
+            });
+          });
+          doneBtn.parentElement.replaceChild(saveBtn, doneBtn);
+        }
+
+        wrapper.appendChild(clone);
+        // Insert the new card right after the parent card.
+        cardsRoot.insertBefore(wrapper, parentCard.nextSibling);
       });
+
+          // "Delete" (all four incident types) — confirm, POST, remove.
+      document.addEventListener('click', function (ev) {
+        var btn = ev.target.closest && ev.target.closest('.incident-delete-btn');
+        if (!btn) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        var incId = btn.getAttribute('data-incident-id') || '';
+        var itype = btn.getAttribute('data-incident-type') || '';
+        if (!incId) return;
+        var msg = (itype === 'breakdown')
+          ? 'Delete this breakdown record?'
+          : 'Delete this incident record?';
+        if (!window.confirm(msg)) return;
+
+        fetch('/incidents/' + encodeURIComponent(incId) + '/delete', {
+          method: 'POST',
+          headers: { 'X-Requested-With': 'XMLHttpRequest',
+                     'Accept': 'application/json' },
+          credentials: 'same-origin'
+        }).then(function (r) {
+          if (!r.ok) return r.json().then(function (j) {
+            throw new Error(j.error || ('HTTP ' + r.status));
+          });
+          return r.json();
+        }).then(function () {
+          var card = document.getElementById('inc-' + incId);
+          if (card) card.remove();
+        }).catch(function (e) {
+          alert('Could not delete incident: ' + e.message);
+        });
+      });
+
+      // ---- Inline incident create from the "no incidents" picker ----
+      // The user never leaves the preview. Clicking a type opens the
+      // matching field block; submitting POSTs to /incidents/inline-create
+      // and reloads the page so the server-rendered card appears.
+      (function () {
+        var picker = document.getElementById('no-incidents-picker');
+        if (!picker) return;
+        var wrap   = document.getElementById('no-inc-form-wrap');
+        var form   = document.getElementById('no-inc-form');
+        var title  = wrap ? wrap.querySelector('.no-inc-form-title') : null;
+        var typeF  = document.getElementById('no-inc-type-field');
+        var errEl  = document.getElementById('no-inc-error');
+        var cancel = document.getElementById('no-inc-cancel');
+        var saveBtn = document.getElementById('no-inc-save');
+        if (!wrap || !form || !typeF || !saveBtn) {
+          console.warn('no-incidents-picker: missing elements', {
+            wrap: !!wrap, form: !!form, typeF: !!typeF, saveBtn: !!saveBtn
+          });
+          return;
+        }
+
+        var LABELS = {
+          accident: 'Log an accident',
+          breakdown: 'Log a breakdown',
+          out_of_fuel: 'Log out-of-fuel',
+          tyres_damaged: 'Log damaged tyres'
+        };
+
+        function showFieldsFor(itype) {
+          form.querySelectorAll('.no-inc-fields').forEach(function (el) {
+            var types = (el.dataset.itype || '').split(/\s+/);
+            el.hidden = types.indexOf(itype) === -1;
+            el.querySelectorAll('input, select, textarea').forEach(function (f) {
+              f.disabled = el.hidden;
+            });
+          });
+        }
+
+        picker.querySelectorAll('.no-inc-type-btn').forEach(function (btn) {
+          btn.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            var itype = btn.getAttribute('data-itype') || '';
+            if (!itype) return;
+            typeF.value = itype;
+            if (title) title.textContent = LABELS[itype] || itype;
+            showFieldsFor(itype);
+            if (errEl) errEl.style.display = 'none';
+            wrap.hidden = false;
+            // Bind any pickers that came with the macro in this panel.
+            if (typeof bindPickersIn === 'function') bindPickersIn(wrap);
+          });
+        });
+
+        if (cancel) cancel.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          wrap.hidden = true;
+        });
+
+        saveBtn.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          var itype = typeF.value;
+          if (!itype) return;
+          var payload = {
+            assignment_id: picker.dataset.assignmentId || '',
+            imei:          picker.dataset.imei || '',
+            trip_start:    picker.dataset.tripStart || '',
+            trip_end:      picker.dataset.tripEnd || '',
+            incident_type: itype,
+            notes: (form.querySelector('textarea[name="notes"]') || {}).value || ''
+          };
+
+          // Collect fields based on type — mirrors the report form.
+          if (itype === 'accident') {
+            payload.severity = (form.querySelector('select[name="severity"]') || {}).value || '';
+            payload.location_id = (form.querySelector('select[name="location_id"]') || {}).value || '';
+          } else if (itype === 'breakdown') {
+            payload.issue_code = (form.querySelector('select[name="issue_code"]') || {}).value || '';
+            payload.location_id = (form.querySelector('select[name="location_id"]') || {}).value || '';
+          } else if (itype === 'out_of_fuel') {
+            payload.quantity = parseInt((form.querySelector('.of-quantity-input') || {}).value || '0', 10) || 0;
+            var times = form.querySelectorAll('input[name="of_time[]"]');
+            var locs  = form.querySelectorAll('select[name="of_location[]"]');
+            payload.out_of_fuel_events = [];
+            for (var i = 0; i < times.length; i++) {
+              if (!times[i].value) continue;
+              payload.out_of_fuel_events.push({
+                occurred_at: times[i].value,
+                location_id: locs[i] ? locs[i].value : ''
+              });
+            }
+          } else if (itype === 'tyres_damaged') {
+            payload.location_id = (form.querySelector('select[name="location_id"]') || {}).value || '';
+            var posEls  = form.querySelectorAll('input[name="tyre_pos[]"]');
+            var sideEls = form.querySelectorAll('input[name="tyre_side[]"]');
+            var dmgEls  = form.querySelectorAll('input[name="tyre_damage[]"]');
+            payload.tyre_details = [];
+            for (var j = 0; j < posEls.length; j++) {
+              if (!posEls[j].value) continue;
+              payload.tyre_details.push({
+                position: parseInt(posEls[j].value, 10),
+                side:   sideEls[j] ? sideEls[j].value : 'outer',
+                damage: dmgEls[j] ? dmgEls[j].value : 'puncture'
+              });
+            }
+          }
+
+          if (errEl) errEl.style.display = 'none';
+          fetch('/incidents/inline-create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json',
+                       'Accept': 'application/json' },
+            body: JSON.stringify(payload),
+            credentials: 'same-origin'
+          }).then(function (r) {
+            return r.json().then(function (j) {
+              if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+              return j;
+            });
+          }).then(function () {
+            // Reload so the server-rendered card (with auto-save wiring)
+            // shows the new incident.
+            window.location.reload();
+          }).catch(function (e) {
+            if (errEl) {
+              errEl.textContent = e.message || 'Could not save incident.';
+              errEl.style.display = 'block';
+            } else {
+              alert('Could not save incident: ' + e.message);
+            }
+          });
+        });
+      })();
 
             function bindPickersIn(root) {
         if (!root) return;

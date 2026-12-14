@@ -663,6 +663,250 @@ def update_incident(incident_id: str, **fields) -> dict:
     return _row_to_incident(rows[0])
 
 
+def delete_incident(incident_id: str) -> dict:
+    """Delete one incident row and return a summary for audit logging.
+
+    Does NOT touch the assignment's hold flags and does NOT touch any
+    other incident in the same assignment. History stays valid.
+
+    Returns {id, incident_type, truck_id, imei, assignment_id}.
+    Raises IncidentError if the incident does not exist.
+    """
+    if not incident_id:
+        raise IncidentError("Missing incident id.")
+    existing = get_incident(incident_id)
+    if not existing:
+        raise IncidentError("Incident not found.")
+    try:
+        resp = (_client().table("truck_incidents")
+                .delete()
+                .eq("id", incident_id)
+                .execute())
+    except Exception as exc:
+        log.exception("delete_incident failed for %s", incident_id)
+        raise IncidentError(f"{type(exc).__name__}: {exc}") from exc
+    # Supabase returns the deleted rows in .data; if empty the row was
+    # already gone (race) — treat as success since the caller only
+    # cares that it is gone.
+    return {
+        "id":            existing["id"],
+        "incident_type": existing["incident_type"],
+        "truck_id":      existing["truck_id"],
+        "imei":          existing["imei"],
+        "assignment_id": existing["assignment_id"],
+    }
+
+
+def create_sibling_incident(
+        parent_incident_id: str,
+        *,
+        issue_code: str | None = None,
+        location_id: str | None = None,
+        notes: str | None = None,
+        reported_by: str | None = None) -> dict:
+    """Create one new breakdown row that inherits the parent's identity.
+
+    Copies assignment_id, driver_id, truck_id, imei, incident_type,
+    trip_end_at_report and reported_at from the parent, applies the
+    attribution hold once, and sets the supplied issue_code /
+    location_id / notes.
+
+    The parent MUST be a breakdown (the only multi-entry-capable type).
+    issue_code and location_id are REQUIRED here — the client-side
+    card only calls this once the user has filled both in, so no
+    empty breakdown rows ever reach the DB (design decision b).
+
+    Returns the new incident dict (same shape as create_incident,
+    including `hold_applied`).
+    """
+    if not parent_incident_id:
+        raise IncidentError("Missing parent incident id.")
+    parent = get_incident(parent_incident_id)
+    if not parent:
+        raise IncidentError("Parent incident not found.")
+    if parent["incident_type"] != "breakdown":
+        raise IncidentError(
+            "Only breakdown incidents support adding another."
+        )
+
+    code = _blank(issue_code)
+    if not code:
+        raise IncidentError("Breakdown requires an issue code.")
+    loc_id = _blank(location_id)
+    if not loc_id:
+        raise IncidentError("Breakdown requires a location.")
+
+    # Validate the issue code exists.
+    labels = _issue_label_map()
+    if code not in labels:
+        raise IncidentError(f"Unknown issue code {code!r}.")
+
+    # Validate the location exists and snapshot its name.
+    loc = get_location(loc_id)
+    if not loc:
+        raise IncidentError("Location not found.")
+
+    payload = {
+        "assignment_id":      parent["assignment_id"],
+        "driver_id":          _blank(parent["driver_id"]),
+        "truck_id":           parent["truck_id"],
+        "imei":               _blank(parent["imei"]),
+        "incident_type":      "breakdown",
+        "severity":           None,
+        "issue_code":         code,
+        "quantity":           None,
+        "out_of_fuel_events": None,
+        "tyre_details":       None,
+        "location_id":        loc["id"],
+        "location_text":      loc["name"],
+        "notes":              _blank(notes) if notes is not None
+                              else _blank(parent.get("notes")),
+        "reported_by":        _blank(reported_by)
+                              if reported_by is not None
+                              else _blank(parent.get("reported_by")),
+    }
+    if parent.get("trip_end_at_report") is not None:
+        payload["trip_end_at_report"] = _iso(parent["trip_end_at_report"])
+
+    try:
+        resp = (_client().table("truck_incidents")
+                .insert(payload).execute())
+    except Exception as exc:
+        log.exception("create_sibling_incident failed payload=%s", payload)
+        raise IncidentError(f"{type(exc).__name__}: {exc}") from exc
+
+    rows = resp.data or []
+    if not rows:
+        raise IncidentError("Database did not return the created incident.")
+    incident = _row_to_incident(rows[0])
+
+    hold_applied = False
+    try:
+        from services import drivers as drivers_svc
+        drivers_svc.apply_attribution_hold(
+            parent["assignment_id"], "breakdown",
+        )
+        hold_applied = True
+    except Exception:
+        log.exception(
+            "create_sibling_incident: hold failed for assignment %s",
+            parent["assignment_id"],
+        )
+
+    incident["hold_applied"] = hold_applied
+    return incident
+
+
+def create_breakdown_batch(
+        *,
+        assignment_id: str,
+        truck_id: str,
+        imei: str | None,
+        driver_id: str | None,
+        pairs: list[dict],
+        notes: str | None = None,
+        reported_by: str | None = None,
+        trip_end_at_report: datetime | None = None,
+        apply_hold: bool = True) -> list[dict]:
+    """Create N breakdown incidents, one per {issue_code, location_id} pair.
+
+    All-or-nothing: every pair is validated BEFORE any INSERT. The
+    inserts use a single bulk insert so they land atomically (the
+    Supabase client sends one INSERT with N rows).
+
+    Applies the attribution hold ONCE (the hold lives on the
+    assignment, not the incident).
+
+    Returns the list of created incident dicts, in the order supplied.
+    Raises IncidentError if any pair is invalid.
+    """
+    if not assignment_id:
+        raise IncidentError("Missing assignment id.")
+    if not truck_id:
+        raise IncidentError("Missing truck id.")
+    if not pairs:
+        raise IncidentError("At least one breakdown entry is required.")
+
+    labels = _issue_label_map()
+    cleaned: list[dict] = []
+    for i, p in enumerate(pairs, start=1):
+        if not isinstance(p, dict):
+            raise IncidentError(f"Breakdown {i}: invalid payload.")
+        code = _blank(p.get("issue_code"))
+        if not code:
+            raise IncidentError(f"Breakdown {i}: please pick an issue.")
+        if code not in labels:
+            raise IncidentError(
+                f"Breakdown {i}: unknown issue code {code!r}."
+            )
+        loc_id = _blank(p.get("location_id"))
+        if not loc_id:
+            raise IncidentError(f"Breakdown {i}: please pick a location.")
+        loc = get_location(loc_id)
+        if not loc:
+            raise IncidentError(f"Breakdown {i}: location not found.")
+        cleaned.append({
+            "issue_code":    code,
+            "location_id":   loc["id"],
+            "location_text": loc["name"],
+        })
+
+    shared_notes = _blank(notes)
+    shared_reporter = _blank(reported_by)
+    trip_end_iso = _iso(trip_end_at_report) if trip_end_at_report else None
+
+    payloads: list[dict] = []
+    for entry in cleaned:
+        row = {
+            "assignment_id":      assignment_id,
+            "driver_id":          _blank(driver_id),
+            "truck_id":           truck_id,
+            "imei":               _blank(imei),
+            "incident_type":      "breakdown",
+            "severity":           None,
+            "issue_code":         entry["issue_code"],
+            "quantity":           None,
+            "out_of_fuel_events": None,
+            "tyre_details":       None,
+            "location_id":        entry["location_id"],
+            "location_text":      entry["location_text"],
+            "notes":              shared_notes,
+            "reported_by":        shared_reporter,
+        }
+        if trip_end_iso:
+            row["trip_end_at_report"] = trip_end_iso
+        payloads.append(row)
+
+    try:
+        resp = (_client().table("truck_incidents")
+                .insert(payloads).execute())
+    except Exception as exc:
+        log.exception(
+            "create_breakdown_batch failed assignment=%s", assignment_id
+        )
+        raise IncidentError(f"{type(exc).__name__}: {exc}") from exc
+
+    rows = resp.data or []
+    if not rows:
+        raise IncidentError("Database did not return the created incidents.")
+    created = [_row_to_incident(r) for r in rows]
+
+    hold_applied = False
+    if apply_hold:
+        from services import drivers as drivers_svc
+        try:
+            drivers_svc.apply_attribution_hold(assignment_id, "breakdown")
+            hold_applied = True
+        except Exception:
+            log.exception(
+                "create_breakdown_batch: hold failed for assignment %s",
+                assignment_id,
+            )
+    for inc in created:
+        inc["hold_applied"] = hold_applied
+    return created
+
+
 # ---------------------------------------------------------------------------
 # Reads
 # ---------------------------------------------------------------------------

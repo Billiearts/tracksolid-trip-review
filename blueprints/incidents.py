@@ -332,6 +332,96 @@ def _find_assignment(assignment_id: str) -> dict | None:
     }
 
 
+def _resolve_assignment_for_imei(imei: str,
+                                 trip_start: str | None = None,
+                                 trip_end: str | None = None) -> dict | None:
+    """Find the assignment that a trip belongs to, by IMEI.
+
+    Prefers an OPEN assignment (released_at is NULL) for the device.
+    If none is open, picks the most recent assignment whose
+    [assigned_at, released_at] window overlaps the trip window
+    (when trip_start / trip_end are supplied). If neither yields a
+    match, returns the most recent assignment for the device — an
+    incident still needs *an* assignment, and the newest is the most
+    likely owner.
+
+    Returns the same dict shape as `_find_assignment`, or None.
+    """
+    imei = (imei or "").strip()
+    if not imei:
+        return None
+
+    client = incidents_svc._client()
+
+    # 1. Open assignment (released_at is NULL).
+    try:
+        resp = (client.table("truck_assignments")
+                .select("id,driver_id,imei,truck_id,assigned_at,"
+                        "released_at,hold_for_attribution,hold_reason,"
+                        "hold_until")
+                .eq("imei", imei)
+                .is_("released_at", "null")
+                .order("assigned_at", desc=True)
+                .limit(1)
+                .execute())
+        rows = resp.data or []
+        if rows:
+            row = rows[0]
+            return {
+                "assignment_id":        row["id"],
+                "driver_id":            row.get("driver_id"),
+                "imei":                 row.get("imei") or "",
+                "truck_id":             row.get("truck_id") or "",
+                "assigned_at":          _parse_dt(row.get("assigned_at")),
+                "released_at":          _parse_dt(row.get("released_at")),
+                "hold_for_attribution": bool(row.get("hold_for_attribution")),
+                "hold_reason":          row.get("hold_reason") or "",
+                "hold_until":           _parse_dt(row.get("hold_until")),
+            }
+    except Exception:
+        log.exception("_resolve_assignment_for_imei: open lookup failed")
+
+    # 2. Most recent assignment for the device — optionally narrowed
+    #    to a window that overlaps the trip.
+    try:
+        builder = (client.table("truck_assignments")
+                   .select("id,driver_id,imei,truck_id,assigned_at,"
+                           "released_at,hold_for_attribution,hold_reason,"
+                           "hold_until")
+                   .eq("imei", imei))
+        ts = _parse_dt(trip_start) if trip_start else None
+        te = _parse_dt(trip_end)   if trip_end   else None
+        if ts is not None:
+            # assigned_at <= trip_end (if given) or <= now
+            # released_at is null OR released_at >= trip_start
+            builder = builder.lte("assigned_at", _iso(te or ts))
+        if ts is not None:
+            builder = builder.or_(
+                f"released_at.is.null,released_at.gte.{_iso(ts)}"
+            )
+        resp = (builder.order("assigned_at", desc=True)
+                .limit(1)
+                .execute())
+        rows = resp.data or []
+        if rows:
+            row = rows[0]
+            return {
+                "assignment_id":        row["id"],
+                "driver_id":            row.get("driver_id"),
+                "imei":                 row.get("imei") or "",
+                "truck_id":             row.get("truck_id") or "",
+                "assigned_at":          _parse_dt(row.get("assigned_at")),
+                "released_at":          _parse_dt(row.get("released_at")),
+                "hold_for_attribution": bool(row.get("hold_for_attribution")),
+                "hold_reason":          row.get("hold_reason") or "",
+                "hold_until":           _parse_dt(row.get("hold_until")),
+            }
+    except Exception:
+        log.exception("_resolve_assignment_for_imei: windowed lookup failed")
+
+    return None
+
+
 def _driver_name(driver_id: str | None) -> str:
     if not driver_id:
         return ""
@@ -669,6 +759,79 @@ def _handle_report_post():
     if incident_type == "tyres_damaged":
         tyre_details = _extract_tyre_details_from_form()
 
+    # Breakdown is multi-entry: the report form posts parallel
+    # `issue_code[]` / `location_id[]` arrays. Build the pairs here
+    # and route through create_breakdown_batch. Everything else keeps
+    # the single-incident path.
+    if incident_type == "breakdown":
+        codes = request.form.getlist("issue_code[]")
+        locs  = request.form.getlist("location_id[]")
+        # Fall back to the scalar field if a non-JS client submitted
+        # the old single-value form.
+        if not codes and not locs:
+            single_code = (request.form.get("issue_code") or "").strip()
+            single_loc  = (request.form.get("location_id") or "").strip()
+            if single_code or single_loc:
+                codes = [single_code]
+                locs  = [single_loc]
+        n = max(len(codes), len(locs))
+        pairs: list[dict] = []
+        for i in range(n):
+            c = (codes[i] if i < len(codes) else "").strip()
+            l = (locs[i]  if i < len(locs)  else "").strip()
+            if not c and not l:
+                continue
+            pairs.append({"issue_code": c, "location_id": l})
+        try:
+            created = incidents_svc.create_breakdown_batch(
+                assignment_id=assignment_id,
+                truck_id=assignment["truck_id"],
+                imei=assignment["imei"],
+                driver_id=assignment["driver_id"],
+                pairs=pairs,
+                notes=notes,
+                reported_by=_caller_id(),
+            )
+        except incidents_svc.IncidentError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("incidents.report",
+                                    assignment_id=assignment_id))
+
+        for inc in created:
+            audit.record(
+                "incident.report",
+                target=inc["truck_id"] or inc["imei"] or inc["id"],
+                detail=(f"type=breakdown, "
+                        f"driver={inc['driver_id']}, "
+                        f"assignment={assignment_id}"),
+                meta={"incident_id": inc["id"],
+                      "assignment_id": assignment_id,
+                      "incident_type": "breakdown",
+                      "issue_code":   inc.get("issue_code") or None,
+                      "location_id":  inc.get("location_id"),
+                      "location_text": inc.get("location_text") or None,
+                      "driver_id":    inc.get("driver_id")},
+                severity="warning",
+            )
+
+        n_created = len(created)
+        truck_label = _truck_display(assignment["imei"],
+                                     assignment["truck_id"])
+        held = bool(created and created[0].get("hold_applied", True))
+        if n_created == 1:
+            flash(f"1 breakdown logged for {truck_label}."
+                  + (" Attribution held until the trip ends." if held else ""),
+                  "success")
+        else:
+            flash(f"{n_created} breakdowns logged for {truck_label}."
+                  + (" Attribution held until the trip ends." if held else ""),
+                  "success")
+        return_to = (request.form.get("return_to") or "").strip()
+        if return_to.startswith("/") and not return_to.startswith("//"):
+            return redirect(return_to)
+        return redirect(url_for("incidents.detail",
+                                incident_id=created[0]["id"]))
+
     try:
         incident = incidents_svc.create_incident(
             assignment_id=assignment_id,
@@ -813,6 +976,257 @@ def edit(incident_id):
     )
     flash("Incident updated.", "success")
     return redirect(url_for("incidents.detail", incident_id=incident_id))
+
+
+@bp.route("/<incident_id>/add-sibling", methods=["POST"])
+@login_required
+def add_sibling(incident_id):
+    """Create one new breakdown row that inherits the parent's identity.
+
+    Body (JSON or form-encoded):
+      issue_code  — required
+      location_id — required
+      notes       — optional
+
+    Returns 200 {incident: {...}} on success, 400 {error: "..."} on
+    failure, 404 if the parent does not exist. Always JSON — the
+    preview card's JS inserts the returned incident into the DOM.
+    """
+    _require_edit()
+    parent = incidents_svc.get_incident(incident_id)
+    if not parent:
+        return jsonify({"error": "Incident not found."}), 404
+
+    if request.is_json:
+        body = request.get_json(silent=True) or {}
+        issue_code  = (body.get("issue_code") or "").strip() or None
+        location_id = (body.get("location_id") or "").strip() or None
+        notes       = body.get("notes")
+    else:
+        issue_code  = (request.form.get("issue_code") or "").strip() or None
+        location_id = (request.form.get("location_id") or "").strip() or None
+        notes       = request.form.get("notes")
+
+    try:
+        incident = incidents_svc.create_sibling_incident(
+            incident_id,
+            issue_code=issue_code,
+            location_id=location_id,
+            notes=notes,
+            reported_by=_caller_id(),
+        )
+    except incidents_svc.IncidentError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    audit.record(
+        "incident.report",
+        target=(incident["truck_id"] or incident["imei"]
+                or incident["id"]),
+        detail=(f"type=breakdown (sibling of {incident_id}), "
+                f"driver={incident['driver_id']}, "
+                f"assignment={incident['assignment_id']}"),
+        meta={"incident_id": incident["id"],
+              "parent_incident_id": incident_id,
+              "assignment_id": incident["assignment_id"],
+              "incident_type": "breakdown",
+              "issue_code":   incident.get("issue_code") or None,
+              "location_id":  incident.get("location_id"),
+              "location_text": incident.get("location_text") or None,
+              "driver_id":    incident.get("driver_id")},
+        severity="warning",
+    )
+
+    return jsonify({"incident": {
+        "id":                 incident["id"],
+        "incident_type":      incident["incident_type"],
+        "severity":           incident["severity"],
+        "issue_code":         incident["issue_code"],
+        "issue_label":        incident.get("issue_label") or "",
+        "quantity":           incident["quantity"],
+        "out_of_fuel_events": incident.get("out_of_fuel_events") or [],
+        "tyre_details":       incident["tyre_details"],
+        "location_id":        incident["location_id"],
+        "location_text":      incident["location_text"],
+        "notes":              incident["notes"],
+        "reported_at":        (incident["reported_at"].isoformat()
+                               if incident.get("reported_at") else None),
+    }})
+
+
+@bp.route("/inline-create", methods=["POST"])
+@login_required
+def inline_create():
+    """Create one incident from the preview page without navigating.
+
+    JSON body:
+      {
+        "assignment_id": "..."        (optional — if omitted, resolved
+                                       from imei + trip window),
+        "imei":          "...",       (used to resolve the assignment
+                                       when assignment_id is absent)
+        "trip_start":    "ISO",       (optional, for window matching)
+        "trip_end":      "ISO",       (optional, for window matching)
+        "incident_type": "accident|breakdown|out_of_fuel|tyres_damaged",
+        "severity":      "minor|major"           (accident only),
+        "issue_code":    "...",                  (breakdown only)
+        "location_id":   "...",
+        "notes":         "...",
+        "quantity":      N,                      (out_of_fuel only)
+        "out_of_fuel_events": [{occurred_at, location_id}, ...],
+        "tyre_details":  [{position, side, damage}, ...]
+      }
+
+    Returns 200 {incident: {...}} (same shape as api_incident) on
+    success, 400 {error: "..."} on validation failure, 404 if the
+    assignment is not found. The incident is created through the
+    normal validated service path.
+    """
+    _require_report()
+    body = request.get_json(silent=True) or {}
+    assignment_id = (body.get("assignment_id") or "").strip()
+    imei          = (body.get("imei") or "").strip()
+
+    assignment = None
+    if assignment_id:
+        assignment = _find_assignment(assignment_id)
+
+    if not assignment and imei:
+        # Resolve the assignment for this trip from its IMEI. Prefer
+        # the current open/held assignment for the device; fall back
+        # to the most recent assignment whose window overlaps the trip
+        # (if the caller supplied trip_end / trip_start).
+        assignment = _resolve_assignment_for_imei(
+            imei,
+            trip_start=(body.get("trip_start") or "").strip() or None,
+            trip_end=(body.get("trip_end") or "").strip() or None,
+        )
+
+    if not assignment:
+        return jsonify({
+            "error": ("Could not resolve an assignment for this trip. "
+                      "Pass assignment_id, or imei with an active "
+                      "assignment.")
+        }), 400
+
+    incident_type = (body.get("incident_type") or "").strip()
+    if incident_type not in incidents_svc.INCIDENT_TYPES:
+        return jsonify({"error": "Unknown incident type."}), 400
+
+    severity    = (body.get("severity") or "").strip() or None
+    issue_code  = (body.get("issue_code") or "").strip() or None
+    location_id = (body.get("location_id") or "").strip() or None
+    notes       = body.get("notes")
+
+    quantity   = None
+    of_events  = None
+    if incident_type == "out_of_fuel":
+        try:
+            quantity = int(body.get("quantity")) if body.get("quantity") is not None else None
+        except (TypeError, ValueError):
+            quantity = None
+        of_events = body.get("out_of_fuel_events") or []
+
+    tyre_details = None
+    if incident_type == "tyres_damaged":
+        tyre_details = body.get("tyre_details") or []
+
+    try:
+        incident = incidents_svc.create_incident(
+            assignment_id=assignment_id,
+            truck_id=assignment["truck_id"],
+            imei=assignment["imei"],
+            incident_type=incident_type,
+            driver_id=assignment["driver_id"],
+            severity=severity,
+            issue_code=issue_code,
+            quantity=quantity,
+            out_of_fuel_events=of_events,
+            tyre_details=tyre_details,
+            location_id=location_id,
+            notes=notes,
+            reported_by=_caller_id(),
+        )
+    except incidents_svc.IncidentError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    audit.record(
+        "incident.report",
+        target=(incident["truck_id"] or incident["imei"]
+                or incident["id"]),
+        detail=(f"type={incident_type}, "
+                f"driver={incident['driver_id']}, "
+                f"assignment={assignment_id} (inline from preview)"),
+        meta={"incident_id": incident["id"],
+              "assignment_id": assignment_id,
+              "incident_type": incident_type,
+              "severity":     incident.get("severity") or None,
+              "issue_code":   incident.get("issue_code") or None,
+              "quantity":     incident.get("quantity"),
+              "tyre_details": incident.get("tyre_details") or [],
+              "location_id":  incident.get("location_id"),
+              "location_text": incident.get("location_text") or None,
+              "driver_id":    incident.get("driver_id")},
+        severity=("warning"
+                  if incident_type in ("accident", "breakdown")
+                  else "info"),
+    )
+
+    return jsonify({"incident": {
+        "id":                 incident["id"],
+        "incident_type":      incident["incident_type"],
+        "severity":           incident["severity"],
+        "issue_code":         incident["issue_code"],
+        "issue_label":        incident.get("issue_label") or "",
+        "quantity":           incident["quantity"],
+        "out_of_fuel_events": incident.get("out_of_fuel_events") or [],
+        "tyre_details":       incident["tyre_details"],
+        "location_id":        incident["location_id"],
+        "location_text":      incident["location_text"],
+        "notes":              incident["notes"],
+        "reported_at":        (incident["reported_at"].isoformat()
+                               if incident.get("reported_at") else None),
+    }})
+
+
+
+@bp.route("/<incident_id>/delete", methods=["POST"])
+@login_required
+def delete(incident_id):
+    """Delete one incident row.
+
+    Returns 200 {deleted: {...}} when the client sends
+    `Accept: application/json` or `X-Requested-With: XMLHttpRequest`;
+    otherwise 302 back to the referrer (or the incidents list).
+    """
+    _require_edit()
+    wants_json = (
+        request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        or "application/json" in (request.headers.get("Accept") or "")
+    )
+    try:
+        summary = incidents_svc.delete_incident(incident_id)
+    except incidents_svc.IncidentError as exc:
+        if wants_json:
+            return jsonify({"error": str(exc)}), 404
+        flash(str(exc), "error")
+        return redirect(request.referrer or url_for("incidents.index"))
+
+    audit.record(
+        "incident.delete",
+        target=(summary["truck_id"] or summary["imei"]
+                or summary["id"]),
+        detail=(f"type={summary['incident_type']}, "
+                f"assignment={summary['assignment_id']}"),
+        meta={"incident_id": summary["id"],
+              "assignment_id": summary["assignment_id"],
+              "incident_type": summary["incident_type"]},
+        severity="warning",
+    )
+
+    if wants_json:
+        return jsonify({"deleted": summary})
+    flash("Incident deleted.", "success")
+    return redirect(request.referrer or url_for("incidents.index"))
 
 
 # ---------------------------------------------------------------------------
