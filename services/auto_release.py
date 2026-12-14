@@ -79,19 +79,25 @@ def _list_open_assignments() -> list[dict]:
 
 
 def _truck_had_trip_since(imei: str, since: datetime) -> bool:
-    """
-    Check if the truck actually went out on a trip after `since`.
-    Returns True if there was an 'enter' event for TRIP TIME or HAULAGE EXIT.
+    """Return True iff the truck left the yard on a trip after `since`.
+
+    A trip start can show up as EITHER an `enter` alarm on a trip-time
+    or on-road fence, OR an `exit` alarm — because yard fences are
+    often defined as negated geo-fences (leaving the yard = trip
+    starts), and the enter into the yard happens on return. So any
+    fence alarm in the window whose group is trip_time / on_road
+    counts as proof the truck went on a trip, regardless of direction.
+
+    Falls back to True on fetch failure (fail-safe: assume the truck
+    went out, so the release still happens rather than leaving the
+    row stuck open).
     """
     from jimi import fetch_alarms_chunked, RateLimitExceeded
     from services.fleet_state import _event_kind, _fence_name, _fence_geoid, _parse_ts, classify_fence
     import time as _t
 
     # Round `end` down to the nearest 5-minute boundary so the
-    # `_alarm_cache` key is stable within a 5-minute window. The
-    # sweeper re-scans the same trucks every 5 minutes; without this,
-    # `end` shifts by seconds between sweeps and the cache never hits,
-    # which is why we were making the same Tracksolid call every cycle.
+    # `_alarm_cache` key is stable within a 5-minute window.
     raw_end = datetime.now(timezone.utc)
     end = raw_end.replace(
         minute=(raw_end.minute // 5) * 5,
@@ -111,19 +117,38 @@ def _truck_had_trip_since(imei: str, since: datetime) -> bool:
         log.warning("auto_release: failed to fetch history for %s: %s", imei, exc)
         return True  # Fail-safe: assume it did go on a trip so we don't block release
 
+    seen_groups = set()
     for a in alarms:
-        kind = _event_kind(a)
-        if kind != "enter":
-            continue
-            
-        name = _fence_name(a)
+        kind  = _event_kind(a)
+        name  = _fence_name(a)
         geoid = _fence_geoid(a)
         group = classify_fence(name, geoid)
-        
-        # If we see an 'enter' event for trip_time or on_road fences, it left the yard.
-        if group in ("trip_time", "on_road"):
+        seen_groups.add(group)
+
+        if group not in ("trip_time", "on_road"):
+            continue
+
+        # Enter OR exit — either proves the truck was out on the road.
+        # (Old code only counted 'enter', which misses the common case
+        # of a negated-yard geo-fence firing 'exit' when the trip
+        # starts.)
+        if kind in ("enter", "exit"):
+            log.info(
+                "auto_release: trip evidence for %s — kind=%s fence=%s "
+                "geoid=%s group=%s",
+                imei, kind, name, geoid, group,
+            )
             return True
-            
+
+    # Nothing matched. Log the groups we *did* see so the next review
+    # can tell whether the problem is a missing fence classifier vs a
+    # genuinely-quiet truck.
+    log.info(
+        "auto_release: no trip evidence for %s over %.1fh — "
+        "groups seen=%s",
+        imei, (end - since).total_seconds() / 3600,
+        sorted(g for g in seen_groups if g),
+    )
     return False
 
 
@@ -178,20 +203,22 @@ def sweep_once() -> dict:
         # 3. Verify the truck actually went on a trip after being assigned
         assigned_at_str = row.get("assigned_at")
         try:
-            assigned_at = datetime.fromisoformat(assigned_at_str.replace("Z", "+00:00"))
+            assigned_at = datetime.fromisoformat(
+                assigned_at_str.replace("Z", "+00:00")
+            )
             # Give it a 1-minute buffer to account for clock skew.
             since = assigned_at - timedelta(minutes=1)
-            # Cap the lookback to 24h. If the assignment has been open for
-            # longer, either the truck hasn't moved (which is a different
-            # problem) or the trip started more recently, and looking back
-            # months wastes API calls. A truck that "went on a trip" in the
-            # last 24h is the only case that should release an assignment.
-            max_lookback = datetime.now(timezone.utc) - timedelta(hours=24)
+            # Cap the lookback at 72h. A long-haul assignment can
+            # legitimately sit open for a day or more before the truck
+            # comes back to the yard; capping at 24h threw away the
+            # start-of-trip alarm for those (as happened on 8025).
+            # 72h still keeps the API window bounded.
+            max_lookback = datetime.now(timezone.utc) - timedelta(hours=72)
             if since < max_lookback:
                 since = max_lookback
         except Exception:
-            # If we can't parse the assignment time, fall back to 24 hours ago
-            since = datetime.now(timezone.utc) - timedelta(hours=24)
+            # If we can't parse the assignment time, fall back to 72h ago
+            since = datetime.now(timezone.utc) - timedelta(hours=72)
 
         if not _truck_had_trip_since(imei, since):
             # The truck never entered a trip fence. It's just sitting in the yard.
