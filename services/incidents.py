@@ -941,21 +941,35 @@ def list_for_assignment(assignment_id: str) -> list[dict]:
 
 def list_for_report(assignment_id: str | None,
                     imei: str | None,
-                    trip_end: datetime | None) -> list[dict]:
-    if trip_end is None:
+                    trip_end: datetime | None,
+                    *,
+                    include_after_trip_end: bool = False) -> list[dict]:
+    """List incidents for a report.
+
+    By default, only incidents with `reported_at <= trip_end` are
+    returned — this is the report *computation* context (you don't
+    want to pull a later trip's incident into this one).
+
+    Pass `include_after_trip_end=True` for the **preview / view**
+    refresh path: incidents logged after the trip was first computed
+    must still appear on the report detail page. The cutoff is
+    skipped; the assignment_id + imei match is what ties the
+    incident to this trip.
+    """
+    if trip_end is None and not include_after_trip_end:
         return []
-    cutoff = _iso(trip_end)
+    cutoff = _iso(trip_end) if trip_end is not None else None
 
     seen: dict[str, dict] = {}
 
     if assignment_id:
         try:
-            resp = (_client().table("truck_incidents")
-                    .select("*")
-                    .eq("assignment_id", assignment_id)
-                    .lte("reported_at", cutoff)
-                    .order("reported_at", desc=False)
-                    .execute())
+            builder = (_client().table("truck_incidents")
+                       .select("*")
+                       .eq("assignment_id", assignment_id))
+            if not include_after_trip_end and cutoff is not None:
+                builder = builder.lte("reported_at", cutoff)
+            resp = builder.order("reported_at", desc=False).execute()
             for r in (resp.data or []):
                 inc = _row_to_incident(r)
                 seen[inc["id"]] = inc
@@ -964,12 +978,12 @@ def list_for_report(assignment_id: str | None,
 
     if imei:
         try:
-            resp = (_client().table("truck_incidents")
-                    .select("*")
-                    .eq("imei", imei)
-                    .lte("reported_at", cutoff)
-                    .order("reported_at", desc=False)
-                    .execute())
+            builder = (_client().table("truck_incidents")
+                       .select("*")
+                       .eq("imei", imei))
+            if not include_after_trip_end and cutoff is not None:
+                builder = builder.lte("reported_at", cutoff)
+            resp = builder.order("reported_at", desc=False).execute()
             for r in (resp.data or []):
                 inc = _row_to_incident(r)
                 seen.setdefault(inc["id"], inc)

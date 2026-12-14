@@ -480,6 +480,40 @@ def _bulk_safe_driver_filename_label(reports: list[dict]) -> str:
                    for ch in label).strip()
 
 
+def _refresh_computed_incidents(computed: dict) -> dict:
+    """refresh ``computed["incidents"]`` from `truck_incidents`.
+
+    `computed_json` is a snapshot from when the trip was first
+    computed; incidents logged afterward (via the preview page's
+    inline picker, or the incident edit form) won't be in the
+    snapshot. re-query here so the preview and exported excel stay
+    in sync with the live incidents db state.
+
+    never raises — on failure the existing `incidents` value is kept.
+    """
+    if not computed:
+        return computed
+    from services import incidents as incidents_svc
+    try:
+        _assignment_id = none
+        if computed.get("imei") and computed.get("trip_start"):
+            _resolved = drivers_svc.resolve_trip_assignment(
+                computed["imei"], computed["trip_start"],
+                trip_end=computed.get("trip_end"),
+            )
+            _assignment_id = (_resolved or {}).get("assignment_id")
+        computed["incidents"] = incidents_svc.list_for_report(
+            assignment_id=_assignment_id,
+            imei=computed.get("imei"),
+            trip_end=computed.get("trip_end"),
+            include_after_trip_end=true,
+        )
+    except exception:
+        log.exception("_refresh_computed_incidents: refresh failed; "
+                      "keeping snapshot incidents")
+    return computed
+
+
 def _is_driver_export(reports: list[dict]) -> bool:
     """True when every report in the set carries a driver_id.
 
@@ -1237,6 +1271,7 @@ def preview_job_trip(job_id, item_id):
             assignment_id=_assignment_id,
             imei=_cur.get("imei"),
             trip_end=_cur.get("trip_end"),
+            include_after_trip_end=True,
         )
         reports[current_index] = _cur
     except Exception:
@@ -1368,6 +1403,7 @@ def preview_show(preview_id):
             assignment_id=_assignment_id,
             imei=_cur.get("imei"),
             trip_end=_cur.get("trip_end"),
+            include_after_trip_end=True,
         )
         reports[current_index] = _cur
     except Exception:
@@ -1426,6 +1462,10 @@ def export():
             return redirect(url_for("preview_job_show",
                                     job_id=request.form["preview_job_id"]))
         return redirect(url_for("index"))
+
+    # Pick up any incidents added after the report was first computed
+    # so the exported Excel reflects the live incident list.
+    computed = _refresh_computed_incidents(computed)
 
     manual = _collect_manual_from_form()
 
@@ -1540,7 +1580,8 @@ def _do_export_job_start(preview_job_id: str, mode: str):
     is_partial = (mode == "partial"
                   or len(done_items) < total_items)
 
-    done_reports = [it["computed"] for it in done_items]
+    done_reports = [_refresh_computed_incidents(it["computed"])
+                    for it in done_items]
 
     # Build per-trip manual from report_job_items.manual_json — the
     # preview page saves each trip's waybill / signatures / stats there
@@ -1846,6 +1887,7 @@ def report_view(report_id):
             assignment_id=_assignment_id,
             imei=_cur.get("imei"),
             trip_end=_cur.get("trip_end"),
+            include_after_trip_end=True,
         )
         reports[current_index] = _cur
     except Exception:
@@ -1986,6 +2028,11 @@ def report_edit_meta(report_id):
         flash("Invalid trip selection.", "error")
         return redirect(url_for("report_view", report_id=report_id))
     computed = reports[trip_index]
+
+    # Refresh incidents so the regenerated Excel includes anything
+    # logged since the report was first computed.
+    computed = _refresh_computed_incidents(computed)
+    reports[trip_index] = computed
 
     # Keep computed_json's driver fields in sync with the manual override
     # so the view page and the regenerated Excel agree. If the admin
