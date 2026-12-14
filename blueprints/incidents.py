@@ -1126,12 +1126,10 @@ def inline_create():
             quantity = None
         of_events = body.get("out_of_fuel_events") or []
 
-    tyre_details = None
+        tyre_details = None
     if incident_type == "tyres_damaged":
         tyre_details = body.get("tyre_details") or []
 
-    # Breakdown: the inline picker sends `pairs` (parallel arrays).
-    # Route through create_breakdown_batch — one row per pair.
     if incident_type == "breakdown":
         raw_pairs = body.get("pairs") or []
         pairs: list[dict] = []
@@ -1192,6 +1190,25 @@ def inline_create():
             }
             for inc in created
         ]})
+
+    try:
+        incident = incidents_svc.create_incident(
+            assignment_id=assignment_id,
+            truck_id=assignment["truck_id"],
+            imei=assignment["imei"],
+            incident_type=incident_type,
+            driver_id=assignment["driver_id"],
+            severity=severity,
+            issue_code=issue_code,
+            quantity=quantity,
+            out_of_fuel_events=of_events,
+            tyre_details=tyre_details,
+            location_id=location_id,
+            notes=notes,
+            reported_by=_caller_id(),
+        )
+    except incidents_svc.IncidentError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     try:
         incident = incidents_svc.create_incident(

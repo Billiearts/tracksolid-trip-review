@@ -1,5 +1,5 @@
 {# ---------------------------------------------------------------------
-   templates/incidents/_macros.html — v5
+   templates/incidents/_macros.html — v6
    All incident macros live here. Every macro referenced by
    preview.html, list.html, detail.html, and report.html is defined
    in this file.
@@ -143,10 +143,11 @@
 {%- endmacro %}
 
 
-{# Multi-entry breakdown picker — used by /incidents/report.
-   Renders N issue+location pairs. Each pair submits issue_code[]
-   and location_id[] (parallel arrays). The JS appends rows; the
-   server's create_breakdown_batch handles them all at once. #}
+{# Multi-entry breakdown picker — used by /incidents/report and by the
+   inline pickers on the preview page. Renders N issue+location pairs.
+   Each pair submits issue_code[] and location_id[] (parallel arrays).
+   The JS appends rows; the server's create_breakdown_batch handles
+   them all at once. #}
 {% macro breakdown_pair_picker(breakdown_issues, locations) -%}
   <div class="breakdown-pairs" id="breakdown-pairs">
     <div class="breakdown-pair"
@@ -368,25 +369,31 @@
 {%- endmacro %}
 
 
-{# Render the incident area when the trip has no incidents yet.
-   No nested <form> — the macro is rendered inside an outer <form>
-   (export-form / edit-meta-form), and nested forms are invalid HTML
-   (browsers silently drop the inner <form>, which breaks the JS).
-   So this uses a <div id="no-inc-form"> and a plain button; the JS
-   collects the named fields and POSTs JSON to /incidents/inline-create. #}
+{# Render the incident area when the trip has no incidents yet (or as
+   an inline add-form inside editable_incidents). No nested <form> —
+   the macro is rendered inside an outer <form> (export-form /
+   edit-meta-form), and nested forms are invalid HTML (browsers
+   silently drop the inner <form>, which breaks the JS). So this uses
+   a <div> and a plain button; the JS collects the named fields and
+   POSTs JSON to /incidents/inline-create.
+
+   `suffix` distinguishes multiple instances on the same page so their
+   IDs stay unique. The JS binds by class (.no-inc-picker-root) rather
+   than ID, so the suffix only affects the id="..." attributes. #}
 {% macro no_incidents_picker(assignment_id,
                               imei='',
                               trip_start='',
                               trip_end='',
                               breakdown_issues=None, locations=None,
                               severities=None, tyre_layout=None,
-                              tyre_damages=None, quantity_max=10) -%}
+                              tyre_damages=None, quantity_max=10,
+                              suffix='') -%}
   {%- set breakdown_issues = breakdown_issues or [] -%}
   {%- set locations = locations or [] -%}
   {%- set severities = severities or ['minor','major'] -%}
   {%- set tyre_layout = tyre_layout or [] -%}
   {%- set tyre_damages = tyre_damages or ['blast','puncture','worn'] -%}
-  <div class="field" id="no-incidents-picker"
+  <div class="field no-inc-picker-root" id="no-incidents-picker{{ suffix }}"
        data-assignment-id="{{ assignment_id or '' }}"
        data-imei="{{ imei or '' }}"
        data-trip-start="{{ trip_start or '' }}"
@@ -412,19 +419,21 @@
               style="background:#1e5f9e;">+ Log damaged tyres</button>
     </div>
 
-    <div id="no-inc-form-wrap" hidden
+    <div id="no-inc-form-wrap{{ suffix }}" class="no-inc-form-wrap" hidden
          style="margin-top:0.5rem;padding:0.7rem 0.8rem;
                 background:#fff;border:1px solid #e2e6ea;
                 border-radius:6px;">
       <div style="display:flex;justify-content:space-between;
                   align-items:center;margin-bottom:0.5rem;">
         <strong class="no-inc-form-title" style="font-size:0.9rem;"></strong>
-        <button type="button" id="no-inc-cancel"
-                class="btn-edit" style="padding:2px 8px;">Cancel</button>
+        <button type="button" id="no-inc-cancel{{ suffix }}"
+                class="btn-edit no-inc-cancel" style="padding:2px 8px;">Cancel</button>
       </div>
 
-      <div id="no-inc-form">
-        <input type="hidden" name="incident_type" id="no-inc-type-field">
+      <div id="no-inc-form{{ suffix }}" class="no-inc-form-inner">
+        <input type="hidden" name="incident_type"
+               id="no-inc-type-field{{ suffix }}"
+               class="no-inc-type-field">
 
         {# Accident #}
         <div class="no-inc-fields" data-itype="accident" hidden>
@@ -452,7 +461,7 @@
         {# Tyres #}
         <div class="no-inc-fields" data-itype="tyres_damaged" hidden>
           {{ tyre_picker([], tyre_layout, tyre_damages,
-                         field_prefix='noinc') }}
+                         field_prefix='noinc' ~ suffix) }}
         </div>
 
         {# Location for the single-row types only #}
@@ -466,13 +475,13 @@
                     placeholder="What happened, and any immediate actions."></textarea>
         </div>
 
-        <div id="no-inc-error" class="flash error"
+        <div id="no-inc-error{{ suffix }}" class="flash error no-inc-error"
              style="display:none;margin:0.4rem 0 0;font-size:0.82rem;"></div>
 
         <div style="display:flex;gap:0.4rem;justify-content:flex-end;
                     margin-top:0.5rem;">
-          <button type="button" id="no-inc-save"
-                  class="btn-download"
+          <button type="button" id="no-inc-save{{ suffix }}"
+                  class="btn-download no-inc-save"
                   style="background:#2b8a3e;">Save incident</button>
         </div>
       </div>
@@ -485,7 +494,9 @@
                             incident_types, severities,
                             tyre_layout, tyre_damages,
                             quantity_max, breakdown_issues, locations,
-                            action_urls) -%}
+                            action_urls,
+                            assignment_id='', imei='',
+                            trip_start='', trip_end='') -%}
   {%- for inc in incidents -%}
     {%- set au = action_urls.get(inc.id) or '' -%}
     {%- set card_id = 'inc-' ~ inc.id -%}
@@ -632,4 +643,28 @@
       </div>{% endif %}
     </div>
   {%- endfor -%}
+
+  {# "+ Add another incident" — reveals an inline picker so any of the
+     four types can be added even when some incidents already exist. #}
+  <div style="margin-top:0.6rem;padding-top:0.6rem;
+              border-top:1px dashed #e2e6ea;">
+    <button type="button" class="btn-download add-more-inc-btn"
+            style="background:#1e5f9e;">
+      + Add another incident
+    </button>
+    <div class="add-more-inc-picker" hidden style="margin-top:0.6rem;">
+      {{ no_incidents_picker(
+           assignment_id=assignment_id,
+           imei=imei,
+           trip_start=trip_start,
+           trip_end=trip_end,
+           breakdown_issues=breakdown_issues,
+           locations=locations,
+           severities=severities,
+           tyre_layout=tyre_layout,
+           tyre_damages=tyre_damages,
+           quantity_max=quantity_max,
+           suffix='-add') }}
+    </div>
+  </div>
 {%- endmacro %}

@@ -538,7 +538,11 @@
                        quantity_max=10,
                        breakdown_issues=incident_breakdown_issues,
                        locations=incident_locations,
-                       action_urls=action_urls) }}
+                       action_urls=action_urls,
+                       assignment_id=(c.assignment_id if c.assignment_id is defined else ''),
+                       imei=(c.imei if c.imei is defined else ''),
+                       trip_start=(c.trip_start.isoformat() if c.trip_start else ''),
+                       trip_end=(c.trip_end.isoformat() if c.trip_end else '')) }}
                 </div>
               </div>
                         {% else %}
@@ -716,7 +720,11 @@
                        quantity_max=10,
                        breakdown_issues=incident_breakdown_issues,
                        locations=incident_locations,
-                       action_urls=action_urls) }}
+                       action_urls=action_urls,
+                       assignment_id=(c.assignment_id if c.assignment_id is defined else ''),
+                       imei=(c.imei if c.imei is defined else ''),
+                       trip_start=(c.trip_start.isoformat() if c.trip_start else ''),
+                       trip_end=(c.trip_end.isoformat() if c.trip_end else '')) }}
                 </div>
               </div>
             {% else %}
@@ -1394,26 +1402,158 @@
         });
       });
 
-      // ---- Inline incident create from the "no incidents" picker ----
-      // The user never leaves the preview. Clicking a type opens the
-      // matching field block; submitting POSTs to /incidents/inline-create
-      // and reloads the page so the server-rendered card appears.
+      // ---- Inline incident create — handles every .no-inc-picker-root ----
+      // There can be two pickers on the page: the zero-incident picker
+      // and the "+ Add another incident" picker inside editable_incidents.
+      // Both use the same macro (with different ID suffixes), so we bind
+      // all of them by class rather than by ID.
       (function () {
-        var picker = document.getElementById('no-incidents-picker');
-        if (!picker) return;
-        var wrap   = document.getElementById('no-inc-form-wrap');
-        var form   = document.getElementById('no-inc-form');
-        var title  = wrap ? wrap.querySelector('.no-inc-form-title') : null;
-        var typeF  = document.getElementById('no-inc-type-field');
-        var errEl  = document.getElementById('no-inc-error');
-        var cancel = document.getElementById('no-inc-cancel');
-        var saveBtn = document.getElementById('no-inc-save');
-        if (!wrap || !form || !typeF || !saveBtn) {
-          console.warn('no-incidents-picker: missing elements', {
-            wrap: !!wrap, form: !!form, typeF: !!typeF, saveBtn: !!saveBtn
+        document.querySelectorAll('.no-inc-picker-root').forEach(function (picker) {
+          var suffix = (picker.id || '').replace('no-incidents-picker', '');
+          var wrap   = picker.querySelector('.no-inc-form-wrap');
+          var form   = picker.querySelector('.no-inc-form-inner');
+          var title  = wrap ? wrap.querySelector('.no-inc-form-title') : null;
+          var typeF  = picker.querySelector('.no-inc-type-field');
+          var errEl  = picker.querySelector('.no-inc-error');
+          var cancel = picker.querySelector('.no-inc-cancel');
+          var saveBtn = picker.querySelector('.no-inc-save');
+          if (!wrap || !form || !typeF || !saveBtn) {
+            console.warn('no-inc-picker-root: missing elements', {
+              suffix: suffix,
+              wrap: !!wrap, form: !!form, typeF: !!typeF, saveBtn: !!saveBtn
+            });
+            return;
+          }
+
+          var LABELS = {
+            accident: 'Log an accident',
+            breakdown: 'Log a breakdown',
+            out_of_fuel: 'Log out-of-fuel',
+            tyres_damaged: 'Log damaged tyres'
+          };
+
+          function showFieldsFor(itype) {
+            form.querySelectorAll('.no-inc-fields').forEach(function (el) {
+              var types = (el.dataset.itype || '').split(/\s+/);
+              el.hidden = types.indexOf(itype) === -1;
+              el.querySelectorAll('input, select, textarea').forEach(function (f) {
+                f.disabled = el.hidden;
+              });
+            });
+          }
+
+          picker.querySelectorAll('.no-inc-type-btn').forEach(function (btn) {
+            btn.addEventListener('click', function (ev) {
+              ev.preventDefault();
+              var itype = btn.getAttribute('data-itype') || '';
+              if (!itype) return;
+              typeF.value = itype;
+              if (title) title.textContent = LABELS[itype] || itype;
+              showFieldsFor(itype);
+              if (errEl) errEl.style.display = 'none';
+              wrap.hidden = false;
+              if (typeof bindPickersIn === 'function') bindPickersIn(wrap);
+            });
           });
-          return;
-        }
+
+          if (cancel) cancel.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            wrap.hidden = true;
+          });
+
+          saveBtn.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            var itype = typeF.value;
+            if (!itype) return;
+            var payload = {
+              assignment_id: picker.dataset.assignmentId || '',
+              imei:          picker.dataset.imei || '',
+              trip_start:    picker.dataset.tripStart || '',
+              trip_end:      picker.dataset.tripEnd || '',
+              incident_type: itype,
+              notes: (form.querySelector('textarea[name="notes"]') || {}).value || ''
+            };
+
+            if (itype === 'accident') {
+              payload.severity = (form.querySelector('select[name="severity"]') || {}).value || '';
+              payload.location_id = (form.querySelector('select[name="location_id"]') || {}).value || '';
+            } else if (itype === 'breakdown') {
+              var issueEls = form.querySelectorAll('select[name="issue_code[]"]');
+              var locEls   = form.querySelectorAll('select[name="location_id[]"]');
+              var pairs    = [];
+              var n = Math.max(issueEls.length, locEls.length);
+              for (var k = 0; k < n; k++) {
+                var ic = issueEls[k] ? issueEls[k].value : '';
+                var lc = locEls[k]   ? locEls[k].value   : '';
+                if (!ic && !lc) continue;
+                pairs.push({ issue_code: ic, location_id: lc });
+              }
+              payload.pairs = pairs;
+            } else if (itype === 'out_of_fuel') {
+              payload.quantity = parseInt((form.querySelector('.of-quantity-input') || {}).value || '0', 10) || 0;
+              var times = form.querySelectorAll('input[name="of_time[]"]');
+              var locs  = form.querySelectorAll('select[name="of_location[]"]');
+              payload.out_of_fuel_events = [];
+              for (var i = 0; i < times.length; i++) {
+                if (!times[i].value) continue;
+                payload.out_of_fuel_events.push({
+                  occurred_at: times[i].value,
+                  location_id: locs[i] ? locs[i].value : ''
+                });
+              }
+            } else if (itype === 'tyres_damaged') {
+              payload.location_id = (form.querySelector('select[name="location_id"]') || {}).value || '';
+              var posEls  = form.querySelectorAll('input[name="tyre_pos[]"]');
+              var sideEls = form.querySelectorAll('input[name="tyre_side[]"]');
+              var dmgEls  = form.querySelectorAll('input[name="tyre_damage[]"]');
+              payload.tyre_details = [];
+              for (var j = 0; j < posEls.length; j++) {
+                if (!posEls[j].value) continue;
+                payload.tyre_details.push({
+                  position: parseInt(posEls[j].value, 10),
+                  side:   sideEls[j] ? sideEls[j].value : 'outer',
+                  damage: dmgEls[j] ? dmgEls[j].value : 'puncture'
+                });
+              }
+            }
+
+            if (errEl) errEl.style.display = 'none';
+            fetch('/incidents/inline-create', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json',
+                         'Accept': 'application/json' },
+              body: JSON.stringify(payload),
+              credentials: 'same-origin'
+            }).then(function (r) {
+              return r.json().then(function (j) {
+                if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+                return j;
+              });
+            }).then(function () {
+              window.location.reload();
+            }).catch(function (e) {
+              if (errEl) {
+                errEl.textContent = e.message || 'Could not save incident.';
+                errEl.style.display = 'block';
+              } else {
+                alert('Could not save incident: ' + e.message);
+              }
+            });
+          });
+        });
+      })();
+
+      // ---- "+ Add another incident" toggle (inside editable_incidents) ----
+      document.addEventListener('click', function (ev) {
+        var btn = ev.target.closest && ev.target.closest('.add-more-inc-btn');
+        if (!btn) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        var wrap = btn.parentElement.querySelector('.add-more-inc-picker');
+        if (!wrap) return;
+        wrap.hidden = !wrap.hidden;
+      });
 
         var LABELS = {
           accident: 'Log an accident',
