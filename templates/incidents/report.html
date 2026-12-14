@@ -119,15 +119,6 @@
         {% set _roles = session.get('extra_roles') or [] %}
         {% if session.get('role') in ('admin', 'super_admin')
               or 'incidents_manage_codes' in _roles %}
-          <p class="muted" style="font-size:0.78rem;margin:0.35rem 0 0;">
-            Pick from the list, or
-            <a href="{{ url_for('incidents.breakdown_issues') }}"
-               target="_blank">manage the issue codes</a>.
-          </p>
-        {% else %}
-          <p class="muted" style="font-size:0.78rem;margin:0.35rem 0 0;">
-            Pick an issue from the list.
-          </p>
         {% endif %}
       </div>
     </div>

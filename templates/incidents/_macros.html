@@ -138,12 +138,6 @@
     {% set _roles = session.get('extra_roles') or [] %}
     {% if session.get('role') in ('admin', 'super_admin')
           or 'incidents_manage_locations' in _roles %}
-      <p class="muted" style="font-size:0.78rem;margin:0.25rem 0 0;">
-        Missing a location?
-        <a href="{{ url_for('incidents.locations') }}" target="_blank">
-          manage the list
-        </a>.
-      </p>
     {% endif %}
   </div>
 {%- endmacro %}
