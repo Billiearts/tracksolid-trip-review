@@ -33,6 +33,8 @@ from pathlib import Path
 
 from jimi import RateLimitExceeded
 
+from services import incidents as _incidents_svc  # noqa: E402
+
 from report_analysis import (  # noqa: F401
     GBC_GEOIDS, MIN_STOP_SECONDS, MIN_REST_SECONDS,
     YARD_STATIONS, YARD_LOOKBACK, FMT,
@@ -260,7 +262,35 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
         timings["total"],
     )
 
-
+    # ------------------------------------------------------------------
+    # Structured incidents (Maintenance / Incidents feature).
+    #
+    # Attribution: an incident on a *held* assignment still belongs to
+    # this trip even if the driver was dispatch-released before the
+    # trip started. resolve_trip_assignment honours the hold, so we get
+    # the right assignment_id here. Fall back to IMEI-only matching so
+    # incidents reported against the truck (with no resolvable
+    # assignment) still show up.
+    # ------------------------------------------------------------------
+    incidents: list[dict] = []
+    try:
+        resolved_assignment = None
+        if trip_start:
+            from services import drivers as _drivers_svc
+            resolved_assignment = _drivers_svc.resolve_trip_assignment(
+                imei, trip_start, trip_end=trip_end,
+            )
+        assignment_id = (resolved_assignment or {}).get("assignment_id")
+        incidents = _incidents_svc.list_for_report(
+            assignment_id=assignment_id,
+            imei=imei,
+            trip_end=trip_end,
+        )
+        log.info("      %d incident(s) attached to report", len(incidents))
+    except Exception:
+        log.exception("compute_report: incident lookup failed; "
+                      "report will ship without structured incidents")
+        incidents = []
 
     return {
         "truck_id":          truck_id,
@@ -280,6 +310,7 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
         "alarm_count":       len(alarms_in_trip),
         "parking_count":     len(parking),
         "track_count":       len(track),
+        "incidents":         incidents,
         "generated_at":      datetime.now(timezone.utc),
     }
 

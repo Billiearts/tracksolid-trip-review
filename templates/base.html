@@ -732,6 +732,26 @@
             Drivers
           </a>
         {% endif %}
+        {% set _incident_roles = session.get('extra_roles') or [] %}
+        {% if session.get('role') in ('admin', 'super_admin')
+              or 'incidents_view' in _incident_roles
+              or 'incidents_report' in _incident_roles
+              or 'incidents_edit' in _incident_roles
+              or 'incidents_manage_codes' in _incident_roles
+              or 'incidents_manage_locations' in _incident_roles
+              or 'drivers_manage' in _incident_roles
+              or 'fuel_view' in _incident_roles %}
+          <a href="{{ url_for('incidents.index') }}"
+             class="topbar-link {{ 'active' if request.endpoint and request.endpoint.startswith('incidents.') else '' }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+              <line x1="12" y1="9"  x2="12" y2="13"></line>
+              <line x1="12" y1="17" x2="12.01" y2="17"></line>
+            </svg>
+            Incidents
+          </a>
+        {% endif %}
         {% if session.get('role') in ('admin', 'super_admin') or 'fuel_view' in (session.get('extra_roles') or []) %}
   <a href="{{ url_for('fuel.index') }}"
      class="topbar-link {{ 'active' if request.endpoint and request.endpoint.startswith('fuel.') else '' }}">

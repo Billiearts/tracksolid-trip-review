@@ -22,6 +22,21 @@ def _require(name: str) -> str:
     return value
 
 
+def _int_env(name: str, default: int, lo: int, hi: int) -> int:
+    """Read an int env var, clamped to [lo, hi].
+
+    Bad values fall back to `default` silently — env vars are
+    operational settings, not secrets, so a typo shouldn't crash the
+    app. The clamp keeps nonsense out of range-sensitive logic (e.g.
+    a negative window).
+    """
+    try:
+        v = int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        v = default
+    return max(lo, min(hi, v))
+
+
 # --- Tracksolid Pro credentials ---
 APP_KEY      = _require("TRACKSOLID_APP_KEY")
 APP_SECRET   = _require("TRACKSOLID_APP_SECRET")
@@ -69,3 +84,15 @@ else:
 SUPABASE_URL              = _require("SUPABASE_URL")
 SUPABASE_ANON_KEY         = _require("SUPABASE_ANON_KEY")
 SUPABASE_SERVICE_ROLE_KEY = _require("SUPABASE_SERVICE_ROLE_KEY")
+
+# --- Incidents / attribution hold ---
+# When a driver is released with reason='demo', attribution still
+# holds until the trip's end IF the release happened within this many
+# hours of the assignment being made. Outside the window, the release
+# is treated as legitimate (no hold). Real reasons — 'accident',
+# 'breakdown', 'recovery' — always hold regardless of this setting.
+#
+# Range 1..168 (1 hour to 1 week). Default 12.
+DEMO_RELEASE_WINDOW_HOURS = _int_env(
+    "DEMO_RELEASE_WINDOW_HOURS", 12, 1, 168,
+)

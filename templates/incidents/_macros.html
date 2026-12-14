@@ -1,0 +1,463 @@
+{# ---------------------------------------------------------------------
+   templates/incidents/_macros.html — v5
+   All incident macros live here. Every macro referenced by
+   preview.html, list.html, detail.html, and report.html is defined
+   in this file.
+   --------------------------------------------------------------------- #}
+
+
+{% macro incident_type_badge(itype) -%}
+  {%- set labels = {
+    'accident':      'Accident',
+    'breakdown':     'Breakdown',
+    'out_of_fuel':   'Out of fuel',
+    'tyres_damaged': 'Tyres damaged',
+  } -%}
+  {# Accident keeps red; every other type is ash/grey. #}
+  {%- set colours = {
+    'accident':      '#a02525',
+    'breakdown':     '#6b7280',
+    'out_of_fuel':   '#6b7280',
+    'tyres_damaged': '#6b7280',
+  } -%}
+  <span style="display:inline-block;font-size:0.72rem;padding:2px 8px;
+               border-radius:10px;font-weight:600;color:#fff;
+               background:{{ colours.get(itype, '#6b7280') }};">
+    {{ labels.get(itype, itype) }}
+  </span>
+{%- endmacro %}
+
+
+{% macro severity_badge(sev) -%}
+  {%- if not sev -%}<span class="muted">—</span>{%- else -%}
+    <span style="display:inline-block;font-size:0.72rem;padding:2px 8px;
+                 border-radius:10px;font-weight:600;
+                 {% if sev == 'major' %}background:#fde7e7;color:#a02525;
+                 {% else %}background:#fff7e6;color:#8a5a00;{% endif %}">
+      {{ sev|capitalize }}
+    </span>
+  {%- endif -%}
+{%- endmacro %}
+
+
+{% macro hold_badge(hold_reason) -%}
+  {%- if hold_reason -%}
+    <span title="Attribution held until the trip ends"
+          style="display:inline-block;font-size:0.68rem;padding:1px 6px;
+                 border-radius:6px;background:#eaf2fb;color:#1e5f9e;
+                 font-weight:600;">
+      🔒 held ({{ hold_reason }})
+    </span>
+  {%- endif -%}
+{%- endmacro %}
+
+
+{% macro tyre_summary(tyre_details) -%}
+  {%- set td = tyre_details or [] -%}
+  {%- if not td -%}<span class="muted">—</span>{%- else -%}
+    <span style="display:inline-flex;flex-wrap:wrap;gap:4px;
+                 vertical-align:middle;">
+      {%- for t in td -%}
+        <span style="display:inline-block;background:#f0f2f5;
+                     border-radius:4px;padding:1px 6px;
+                     font-size:0.78rem;white-space:nowrap;"
+              title="axle {{ t.position }} · {{ t.side }} · {{ t.damage }}">
+          #{{ t.position }} {{ t.side[0]|upper }}/{{ t.damage[0]|upper }}
+        </span>
+      {%- endfor -%}
+    </span>
+  {%- endif -%}
+{%- endmacro %}
+
+
+{# Out-of-fuel events picker — one block per occurrence. #}
+{% macro out_of_fuel_events_picker(events, quantity, max, locations) -%}
+  {%- set qty = quantity if quantity is not none else (events|length) -%}
+  {%- set qty = qty if qty else 1 -%}
+  {%- set ev_list = events or [] -%}
+  <div class="of-events" data-of-max="{{ max or 10 }}">
+    <div class="field">
+      <label>How many times did it run out?</label>
+      <input type="number" name="quantity" min="1" max="{{ max or 10 }}"
+             value="{{ qty }}"
+             class="of-quantity-input"
+             style="max-width:200px;">
+    </div>
+
+    <div class="of-events-container">
+      {% for i in range(qty) %}
+        {%- set ev = ev_list[i] if i < ev_list|length else None -%}
+        <div class="of-event-row"
+             style="margin:0.5rem 0;padding:0.6rem 0.75rem;
+                    background:#f7f9fb;border:1px solid #e2e6ea;
+                    border-radius:6px;display:grid;
+                    grid-template-columns:1fr 1fr;gap:0.6rem;">
+          <div class="field" style="margin:0;">
+            <label>Event {{ i + 1 }} — when?</label>
+            <input type="datetime-local" name="of_time[]"
+                   value="{{ ev.occurred_at[:16] if ev and ev.occurred_at else '' }}"
+                   required
+                   style="width:100%;">
+          </div>
+          <div class="field" style="margin:0;">
+            <label>Where?</label>
+            <select name="of_location[]" required style="width:100%;">
+              <option value="">— pick a location —</option>
+              {% for loc in locations %}
+                <option value="{{ loc.id }}"
+                        {% if ev and ev.location_id == loc.id %}selected{% endif %}>
+                  {{ loc.name }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+
+    <p class="muted" style="font-size:0.78rem;margin:0.35rem 0 0;">
+      Each event needs a time and a location.
+    </p>
+  </div>
+{%- endmacro %}
+
+
+{# Location picker — a <select> from the managed list. #}
+{% macro location_picker(locations, selected_id) -%}
+  <div class="field">
+    <label>Where did it happen?</label>
+    <select name="location_id">
+      <option value="">— pick a location —</option>
+      {% for loc in locations %}
+        <option value="{{ loc.id }}"
+                {% if loc.id == selected_id %}selected{% endif %}>
+          {{ loc.name }}
+        </option>
+      {% endfor %}
+    </select>
+    {% set _roles = session.get('extra_roles') or [] %}
+    {% if session.get('role') in ('admin', 'super_admin')
+          or 'incidents_manage_locations' in _roles %}
+      <p class="muted" style="font-size:0.78rem;margin:0.25rem 0 0;">
+        Missing a location?
+        <a href="{{ url_for('incidents.locations') }}" target="_blank">
+          manage the list
+        </a>.
+      </p>
+    {% endif %}
+  </div>
+{%- endmacro %}
+
+
+{# Tyre picker — grouped by Front / Hippo / Trailer. #}
+{% macro tyre_picker(tyre_details, layout, damages, field_prefix='') -%}
+  {%- set details = tyre_details or [] -%}
+  {%- set by_key = {} -%}
+  {%- for t in details -%}
+    {%- set _ = by_key.update({(t.position, t.side): t}) -%}
+  {%- endfor -%}
+
+  <div class="field tyre-picker" data-prefix="{{ field_prefix }}">
+    <label>Tyre positions damaged</label>
+    <div class="tyre-defaults"
+         style="display:flex;gap:0.6rem;align-items:center;
+                flex-wrap:wrap;margin:0.35rem 0 0.5rem;
+                padding:0.5rem 0.7rem;background:#f5f7fa;
+                border-radius:6px;font-size:0.82rem;">
+      <span class="muted">Defaults for the next tyre you click:</span>
+      <label style="display:inline-flex;align-items:center;gap:0.3rem;
+                    margin:0;font-weight:500;">
+        Damage
+        <select class="tyre-default-damage"
+                style="width:auto;padding:0.2rem 0.4rem;font-size:0.85rem;">
+          {% for d in damages %}
+            <option value="{{ d }}" {% if loop.first %}selected{% endif %}>
+              {{ d|capitalize }}
+            </option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+
+    {% for group_key, group_label in [
+         ('front',   'Front of Rig'),
+         ('hippo',   'Hippo (Drive)'),
+         ('trailer', 'Trailer'),
+       ] %}
+      {%- set group_axles = layout | selectattr('group', 'equalto', group_key) | list -%}
+      {% if group_axles %}
+        <div class="tyre-group" data-group="{{ group_key }}"
+             style="margin-top:0.65rem;padding:0.5rem 0.65rem;
+                    background:#fbfcfd;border:1px solid #e2e6ea;
+                    border-radius:6px;">
+          <div style="font-size:0.78rem;font-weight:600;
+                      color:#1e5f9e;text-transform:uppercase;
+                      letter-spacing:0.05em;margin-bottom:0.4rem;">
+            {{ group_label }}
+          </div>
+
+          {% for axle in group_axles %}
+            <div style="display:grid;
+                        grid-template-columns:70px 1fr 1fr 1fr 1fr;
+                        gap:0.3rem 0.35rem;align-items:center;
+                        margin-bottom:0.35rem;">
+              <div style="font-size:0.72rem;color:#6b7280;
+                          text-align:right;padding-right:0.25rem;">
+                {{ axle.label }}
+              </div>
+              {% if axle.axle == 1 %}
+                {% set left_tyre  = axle.tyres[0] %}
+                {% set right_tyre = axle.tyres[1] %}
+                {% set d_l = by_key.get((left_tyre.position, left_tyre.side)) %}
+                <div class="tyre-cell-wrap">
+                  <button type="button"
+                          class="tyre-cell {% if d_l %}selected{% endif %}"
+                          data-pos="{{ left_tyre.position }}"
+                          data-side="{{ left_tyre.side }}"
+                          style="width:100%;display:flex;flex-direction:column;
+                                 align-items:center;justify-content:center;
+                                 min-height:44px;padding:0.35rem 0.55rem;
+                                 border:1px solid
+                                   {% if d_l %}#1e5f9e{% else %}#d7dbe0{% endif %};
+                                 border-radius:6px;cursor:pointer;
+                                 font-family:inherit;font-size:0.8rem;
+                                 background:
+                                   {% if d_l %}#eaf2fb{% else %}#fff{% endif %};
+                                 color:
+                                   {% if d_l %}#1e5f9e{% else %}#1a2027{% endif %};">
+                    <span style="font-weight:600;">{{ left_tyre.position }}</span>
+                    <span class="tyre-cell-detail"
+                          style="font-size:0.68rem;color:#6b7280;">
+                      {% if d_l %}{{ d_l.damage }}{% else %}L{% endif %}
+                    </span>
+                  </button>
+                  <input type="hidden" class="tyre-input-pos"
+                         name="tyre_pos[]" value="{{ left_tyre.position if d_l else '' }}">
+                  <input type="hidden" class="tyre-input-side"
+                         name="tyre_side[]"
+                         value="{{ (d_l.side if d_l else left_tyre.side) }}">
+                  <input type="hidden" class="tyre-input-damage"
+                         name="tyre_damage[]"
+                         value="{{ (d_l.damage if d_l else '') }}">
+                </div>
+                <div></div><div></div>
+                {% set d_r = by_key.get((right_tyre.position, right_tyre.side)) %}
+                <div class="tyre-cell-wrap">
+                  <button type="button"
+                          class="tyre-cell {% if d_r %}selected{% endif %}"
+                          data-pos="{{ right_tyre.position }}"
+                          data-side="{{ right_tyre.side }}"
+                          style="width:100%;display:flex;flex-direction:column;
+                                 align-items:center;justify-content:center;
+                                 min-height:44px;padding:0.35rem 0.55rem;
+                                 border:1px solid
+                                   {% if d_r %}#1e5f9e{% else %}#d7dbe0{% endif %};
+                                 border-radius:6px;cursor:pointer;
+                                 font-family:inherit;font-size:0.8rem;
+                                 background:
+                                   {% if d_r %}#eaf2fb{% else %}#fff{% endif %};
+                                 color:
+                                   {% if d_r %}#1e5f9e{% else %}#1a2027{% endif %};">
+                    <span style="font-weight:600;">{{ right_tyre.position }}</span>
+                    <span class="tyre-cell-detail"
+                          style="font-size:0.68rem;color:#6b7280;">
+                      {% if d_r %}{{ d_r.damage }}{% else %}R{% endif %}
+                    </span>
+                  </button>
+                  <input type="hidden" class="tyre-input-pos"
+                         name="tyre_pos[]" value="{{ right_tyre.position if d_r else '' }}">
+                  <input type="hidden" class="tyre-input-side"
+                         name="tyre_side[]"
+                         value="{{ (d_r.side if d_r else right_tyre.side) }}">
+                  <input type="hidden" class="tyre-input-damage"
+                         name="tyre_damage[]"
+                         value="{{ (d_r.damage if d_r else '') }}">
+                </div>
+              {% else %}
+                {% for tyre in axle.tyres %}
+                  {% set d = by_key.get((tyre.position, tyre.side)) %}
+                  <div class="tyre-cell-wrap">
+                    <button type="button"
+                            class="tyre-cell {% if d %}selected{% endif %}"
+                            data-pos="{{ tyre.position }}"
+                            data-side="{{ tyre.side }}"
+                            style="width:100%;display:flex;flex-direction:column;
+                                   align-items:center;justify-content:center;
+                                   min-height:44px;padding:0.35rem 0.55rem;
+                                   border:1px solid
+                                     {% if d %}#1e5f9e{% else %}#d7dbe0{% endif %};
+                                   border-radius:6px;cursor:pointer;
+                                   font-family:inherit;font-size:0.8rem;
+                                   background:
+                                     {% if d %}#eaf2fb{% else %}#fff{% endif %};
+                                   color:
+                                     {% if d %}#1e5f9e{% else %}#1a2027{% endif %};">
+                      <span style="font-weight:600;">{{ tyre.position }}</span>
+                      <span class="tyre-cell-detail"
+                            style="font-size:0.68rem;color:#6b7280;">
+                        {% if d %}{{ d.damage }}{% else %}{{ tyre.side[0]|upper }}{% endif %}
+                      </span>
+                    </button>
+                    <input type="hidden" class="tyre-input-pos"
+                           name="tyre_pos[]" value="{{ tyre.position if d else '' }}">
+                    <input type="hidden" class="tyre-input-side"
+                           name="tyre_side[]"
+                           value="{{ (d.side if d else tyre.side) }}">
+                    <input type="hidden" class="tyre-input-damage"
+                           name="tyre_damage[]"
+                           value="{{ (d.damage if d else '') }}">
+                  </div>
+                {% endfor %}
+              {% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endfor %}
+
+    <p class="muted" style="font-size:0.78rem;margin:0.5rem 0 0;">
+      Front = steer axle (2 tyres). Hippo = drive axles (8 tyres).
+      Trailer = 6 axles (24 tyres). Click a position to mark it
+      damaged. Click again to clear.
+    </p>
+  </div>
+{%- endmacro %}
+
+
+{% macro editable_incidents(incidents,
+                            incident_types, severities,
+                            tyre_layout, tyre_damages,
+                            quantity_max, breakdown_issues, locations,
+                            action_urls) -%}
+  {%- for inc in incidents -%}
+    {%- set au = action_urls.get(inc.id) or '' -%}
+    {%- set card_id = 'inc-' ~ inc.id -%}
+    <div class="incident-card" id="{{ card_id }}"
+         style="margin-bottom:0.75rem;padding:0.7rem 0.9rem;
+                border:1px solid #e2e6ea;border-radius:6px;
+                background:#fff;">
+      <div style="display:flex;justify-content:space-between;
+                  align-items:center;gap:0.6rem;flex-wrap:wrap;
+                  margin-bottom:0.5rem;">
+        <div>
+          {{ incident_type_badge(inc.incident_type) }}
+          {% if inc.reported_at %}
+            <span class="muted" style="font-size:0.82rem;margin-left:0.5rem;">
+              {{ inc.reported_at.strftime('%Y-%m-%d %H:%M') }}
+            </span>
+          {% endif %}
+          <span class="muted incident-location-tag"
+                style="font-size:0.82rem;margin-left:0.5rem;">
+            {% if inc.incident_type == 'out_of_fuel'
+                  and inc.out_of_fuel_events %}
+              {% set seen = [] %}
+              {% for ev in inc.out_of_fuel_events %}
+                {% if ev.location_text and ev.location_text not in seen %}
+                  {% set _ = seen.append(ev.location_text) %}
+                {% endif %}
+              {% endfor %}
+              {% if seen %}@ {{ seen|join(', ') }}{% endif %}
+            {% elif inc.location_text %}
+              @ {{ inc.location_text }}
+            {% endif %}
+          </span>
+        </div>
+        {% if au %}
+          <button type="button" class="btn-edit incident-toggle-btn"
+                  data-incident-id="{{ inc.id }}">
+            Edit
+          </button>
+        {% endif %}
+      </div>
+
+      <div class="incident-read" id="inc-read-{{ inc.id }}">
+        {% if inc.incident_type == 'accident' %}
+          <span>Severity: {{ severity_badge(inc.severity) }}</span>
+        {% elif inc.incident_type == 'breakdown' %}
+          <span>Issue: {{ inc.issue_label or inc.issue_code }}</span>
+        {% elif inc.incident_type == 'out_of_fuel' %}
+          <span>Times ran out: <strong>{{ inc.quantity }}</strong></span>
+          {% if inc.out_of_fuel_events %}
+            <ul style="margin:0.3rem 0 0;padding-left:1.1rem;
+                       font-size:0.82rem;color:#4b5563;">
+              {% for ev in inc.out_of_fuel_events %}
+                <li>
+                  {{ ev.occurred_at[:16] | replace('T', ' ') }}
+                  {% if ev.location_text %} — {{ ev.location_text }}{% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+        {% elif inc.incident_type == 'tyres_damaged' %}
+          <span>{{ tyre_summary(inc.tyre_details) }}</span>
+        {% endif %}
+        {% if inc.notes %}
+          <div class="muted" style="font-size:0.82rem;margin-top:0.25rem;
+                                    white-space:pre-wrap;">
+            {{ inc.notes }}
+          </div>
+        {% endif %}
+      </div>
+
+      {% if au %}<div data-action="{{ au }}" class="incident-edit-form" id="inc-form-{{ inc.id }}" data-incident-id="{{ inc.id }}" style="margin-top:0.6rem;display:none !important;">
+        {% if inc.incident_type == 'accident' %}
+          <div class="field">
+            <label>Severity</label>
+            <select name="severity">
+              <option value="">— pick one —</option>
+              {% for s in severities %}
+                <option value="{{ s }}"
+                        {% if inc.severity == s %}selected{% endif %}>
+                  {{ s|capitalize }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+        {% elif inc.incident_type == 'breakdown' %}
+          <div class="field">
+            <label>Issue</label>
+            <select name="issue_code">
+              {% for r in breakdown_issues %}
+                <option value="{{ r.code }}"
+                        {% if inc.issue_code == r.code %}selected{% endif %}>
+                  {{ r.label }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div style="margin:0.35rem 0 0.6rem;display:flex;justify-content:flex-end;">
+            <button type="button"
+                    class="btn-edit incident-add-another-btn"
+                    data-assignment-id="{{ inc.assignment_id }}"
+                    data-incident-type="breakdown">
+              + Add another breakdown
+            </button>
+          </div>
+        {% elif inc.incident_type == 'out_of_fuel' %}
+          {{ out_of_fuel_events_picker(
+               inc.out_of_fuel_events, inc.quantity,
+               quantity_max, locations) }}
+        {% elif inc.incident_type == 'tyres_damaged' %}
+          {{ tyre_picker(inc.tyre_details, tyre_layout, tyre_damages,
+                         field_prefix=inc.id) }}
+        {% endif %}
+
+        {% if inc.incident_type != 'out_of_fuel' %}
+          {{ location_picker(locations, inc.location_id) }}
+        {% endif %}
+
+        <div class="field">
+          <label>Notes</label>
+          <textarea name="notes" rows="2">{{ inc.notes }}</textarea>
+        </div>
+
+        <div style="display:flex;gap:0.4rem;justify-content:flex-end;">
+          <button type="button" class="btn-edit incident-toggle-btn"
+                  data-incident-id="{{ inc.id }}">
+            Done
+          </button>
+        </div>
+      </div>{% endif %}
+    </div>
+  {%- endfor -%}
+{%- endmacro %}

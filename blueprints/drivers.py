@@ -602,13 +602,24 @@ def assign(driver_id):
     return redirect(url_for("drivers.detail", driver_id=driver_id))
 
 
+# Reasons a manual release may carry. Matches services/drivers.py's
+# _HOLD_REASONS for the hold-set ones; 'manual' means "no hold".
+_ALLOWED_RELEASE_REASONS = frozenset(
+    {"manual", "accident", "breakdown", "recovery", "demo"}
+)
+
+
 @bp.route("/assignments/<assignment_id>/release", methods=["POST"])
 @login_required
 def release(assignment_id):
     _require_assign()
+    reason = (request.form.get("reason") or "manual").strip().lower()
+    if reason not in _ALLOWED_RELEASE_REASONS:
+        reason = "manual"
+
     try:
         a = drivers_svc.release_assignment(
-            assignment_id, reason="manual", released_by=_caller_id(),
+            assignment_id, reason=reason, released_by=_caller_id(),
         )
     except drivers_svc.DriverError as exc:
         flash(str(exc), "error")
@@ -617,13 +628,23 @@ def release(assignment_id):
     audit.record(
         "driver.release",
         target=a["truck_id"] or a["imei"],
-        detail=f"driver={a['driver_id']}",
+        detail=f"driver={a['driver_id']} reason={reason}",
         meta={"assignment_id": assignment_id,
               "driver_id": a["driver_id"], "imei": a["imei"],
-              "reason": "manual",
+              "reason": reason,
+              "hold_for_attribution": bool(a.get("hold_for_attribution")),
               "released_by": _caller_id()},
+        severity=("warning" if reason in
+                  ("accident", "breakdown", "recovery") else "info"),
     )
-    flash("Assignment released.", "success")
+    if a.get("hold_for_attribution"):
+        flash(
+            f"Assignment released ({reason}). "
+            f"Attribution held until the trip ends.",
+            "success",
+        )
+    else:
+        flash("Assignment released.", "success")
     return redirect(url_for("drivers.detail", driver_id=a["driver_id"]))
 
 

@@ -11,8 +11,21 @@ from datetime import datetime, timezone, timedelta
 
 log = logging.getLogger(__name__)
 
-SWEEP_INTERVAL_SECONDS = 120
-_SWEEP_JITTER_SECONDS  = 15
+
+def _admin_client():
+    from services.supabase_client import admin_client
+    return admin_client()
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+# The sweeper is not time-critical — a trip that ended 5 minutes ago
+# gets its attribution cleared on the next sweep, which is fine. Running
+# every 2 minutes was too aggressive: it competed for the shared
+# Tracksolid thread pool and made user-facing previews slower.
+SWEEP_INTERVAL_SECONDS = 300
+_SWEEP_JITTER_SECONDS  = 30
 
 # Which fleet_state groups should trigger auto-release.
 RELEASE_GROUPS = {
@@ -72,10 +85,28 @@ def _truck_had_trip_since(imei: str, since: datetime) -> bool:
     """
     from jimi import fetch_alarms_chunked, RateLimitExceeded
     from services.fleet_state import _event_kind, _fence_name, _fence_geoid, _parse_ts, classify_fence
+    import time as _t
 
-    end = datetime.now(timezone.utc)
+    # Round `end` down to the nearest 5-minute boundary so the
+    # `_alarm_cache` key is stable within a 5-minute window. The
+    # sweeper re-scans the same trucks every 5 minutes; without this,
+    # `end` shifts by seconds between sweeps and the cache never hits,
+    # which is why we were making the same Tracksolid call every cycle.
+    raw_end = datetime.now(timezone.utc)
+    end = raw_end.replace(
+        minute=(raw_end.minute // 5) * 5,
+        second=0,
+        microsecond=0,
+    )
+
+    t0 = _t.monotonic()
     try:
         alarms = fetch_alarms_chunked(imei, since, end) or []
+        log.info(
+            "auto_release: fetched %d alarms for %s in %.1fs (window %.1fh)",
+            len(alarms), imei, _t.monotonic() - t0,
+            (end - since).total_seconds() / 3600,
+        )
     except Exception as exc:
         log.warning("auto_release: failed to fetch history for %s: %s", imei, exc)
         return True  # Fail-safe: assume it did go on a trip so we don't block release
@@ -101,6 +132,15 @@ def sweep_once() -> dict:
     from services import fleet_state
     from services import drivers as drivers_svc
     from jimi import RateLimitExceeded
+
+    # Reset the per-request assignment cache. Sweeps run in their own
+    # thread, so the Flask `before_app_request` hook never fires for
+    # them — without this, a stale cache entry for an IMEI could make a
+    # subsequent request read assignment data from before the sweep.
+    try:
+        drivers_svc._RequestCache.clear()
+    except Exception:
+        log.exception("auto_release: cache reset failed (non-fatal)")
 
     started_at = datetime.now(timezone.utc)
     open_rows  = _list_open_assignments()
@@ -139,8 +179,16 @@ def sweep_once() -> dict:
         assigned_at_str = row.get("assigned_at")
         try:
             assigned_at = datetime.fromisoformat(assigned_at_str.replace("Z", "+00:00"))
-            # Give it a 1-minute buffer to account for clock skew
-            since = assigned_at - timedelta(minutes=1) 
+            # Give it a 1-minute buffer to account for clock skew.
+            since = assigned_at - timedelta(minutes=1)
+            # Cap the lookback to 24h. If the assignment has been open for
+            # longer, either the truck hasn't moved (which is a different
+            # problem) or the trip started more recently, and looking back
+            # months wastes API calls. A truck that "went on a trip" in the
+            # last 24h is the only case that should release an assignment.
+            max_lookback = datetime.now(timezone.utc) - timedelta(hours=24)
+            if since < max_lookback:
+                since = max_lookback
         except Exception:
             # If we can't parse the assignment time, fall back to 24 hours ago
             since = datetime.now(timezone.utc) - timedelta(hours=24)
@@ -151,8 +199,40 @@ def sweep_once() -> dict:
             continue
 
         # 4. The truck is in the yard, AND it went on a trip recently. Release!
+        #
+        # A hold on the row (from an earlier incident) means the trip
+        # is over but the row was kept for attribution. Releasing it
+        # here is the natural moment to clear the hold — otherwise it
+        # lives on until an export happens to fire, and — as happened
+        # on GT 8064 — it lingers for days, making a finished trip
+        # look like an active one to any code that treats held rows as
+        # "still active".
         try:
-            drivers_svc.release_assignment(row["id"], reason="trip_ended")
+            released_row = drivers_svc.release_assignment(
+                row["id"], reason="trip_ended",
+            )
+            if released_row.get("hold_for_attribution"):
+                # `release_assignment` with reason='trip_ended' now clears
+                # the hold (fix 4 from the earlier audit). If it didn't
+                # for any reason, log so we can see it.
+                log.warning(
+                    "auto_release: assignment %s still holds after "
+                    "trip_ended release — clearing explicitly",
+                    row["id"],
+                )
+                try:
+                    (_admin_client().table("truck_assignments")
+                     .update({
+                         "hold_for_attribution": False,
+                         "hold_until":           _now_iso(),
+                     })
+                     .eq("id", row["id"])
+                     .execute())
+                except Exception:
+                    log.exception(
+                        "auto_release: explicit hold clear failed for %s",
+                        row["id"],
+                    )
             released += 1
             log.info(
                 "auto_release: released assignment %s driver=%s truck=%s "

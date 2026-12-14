@@ -423,6 +423,9 @@ def _row_to_assignment(row: dict) -> dict:
         "checklist_protocols":     bool(row.get("checklist_protocols")),
         "checklist_completed_at":  _parse_dt(row.get("checklist_completed_at")),
         "checklist_completed_by":  row.get("checklist_completed_by"),
+        "hold_for_attribution":    bool(row.get("hold_for_attribution")),
+        "hold_reason":             row.get("hold_reason") or "",
+        "hold_until":              _parse_dt(row.get("hold_until")),
     }
 
 
@@ -649,6 +652,7 @@ _ASSIGNMENT_SELECT = (
     "released_reason,released_by,notes,created_by,"
     "checklist_rested,checklist_sober,checklist_fit,checklist_protocols,"
     "checklist_completed_at,checklist_completed_by,"
+    "hold_for_attribution,hold_reason,hold_until,"
     "creator:created_by(email,full_name),"
     "releaser:released_by(email,full_name)"
 )
@@ -1071,17 +1075,52 @@ def assign_driver(driver_id, truck_id, notes, created_by,
     return rows[0]
 
 
+# Reasons that keep the assignment attributable to the trip it was on,
+# even though the driver is dispatch-released. The hold clears
+# automatically when auto_release_finished_assignments fires for the
+# trip end (see below).
+_HOLD_REASONS = frozenset({"accident", "breakdown", "recovery", "demo"})
+
+
 def release_assignment(assignment_id: str,
                        released_at: datetime | None = None,
                        reason: str = "manual",
-                       released_by: str | None = None) -> dict:
+                       released_by: str | None = None,
+                       *, hold: bool | None = None) -> dict:
+    """Release an assignment.
+
+    When `reason` is one of _HOLD_REASONS, a `hold_for_attribution`
+    flag is set so the trip the assignment was on stays credited to
+    this driver (and truck) until its end is detected. Pass
+    `hold=False` explicitly to force no hold (e.g. cancelling a
+    mistake).
+    """
     if not assignment_id:
         raise DriverError("Missing assignment id.")
     when = _utc(released_at) or datetime.now(timezone.utc)
+
+    if hold is None:
+        hold = reason in _HOLD_REASONS
+
     update_payload = {
         "released_at": when.isoformat(),
         "released_reason": reason,
     }
+    if hold:
+        update_payload["hold_for_attribution"] = True
+        update_payload["hold_reason"] = reason
+        update_payload["hold_until"] = None
+    elif reason == "trip_ended":
+        # A trip-ended release means the truck has come back to the
+        # yard. Any existing attribution hold is no longer needed: the
+        # trip is over, so the driver/truck attribution is final.
+        # Clear it here so auto_release.sweep_once() leaves a fully
+        # consistent row, instead of leaving a stale hold pending the
+        # next export run.
+        update_payload["hold_for_attribution"] = False
+        update_payload["hold_reason"] = None
+        update_payload["hold_until"] = when.isoformat()
+
     # Only write released_by when we actually have a non-empty string.
     # Same FK trap as created_by: omit the column rather than send
     # NULL/"" to the profiles/auth.users FK.
@@ -1105,6 +1144,9 @@ def release_assignment(assignment_id: str,
     # Any release changes the assignment timeline for its IMEI.
     released = _row_to_assignment(rows[0])
     _RequestCache._assignments.pop(released["imei"], None)
+    if hold:
+        log.info("release_assignment: hold applied to %s reason=%s",
+                 assignment_id, reason)
     return released
 
 
@@ -1185,17 +1227,50 @@ def auto_release_finished_assignments(
         for r in (resp.data or []):
             a = _row_to_assignment(r)
             rel = a["released_at"]
-            if rel is not None and rel <= trip_end:
+            held = bool(a.get("hold_for_attribution"))
+
+            # Case A: the row is already released, not held.
+            #   * If release was <= trip_end → nothing to do (already
+            #     reflects the trip's end or earlier).
+            #   * If release was  > trip_end → the dispatcher released
+            #     the truck LATER than the trip's end. Do NOT move
+            #     released_at backwards — that corrupts the history.
+            if rel is not None and not held:
+                if rel <= trip_end:
+                    continue
+                # Fall through to the "held" clear branch below so we
+                # at least leave the row's state alone.
                 continue
+
+            # Case B: held row. Clear the hold. If the dispatcher had
+            # already advanced released_at past trip_end, don't shrink
+            # it — the hold-clear is the only action we take.
+            update_payload: dict = {}
+            if held:
+                update_payload["hold_for_attribution"] = False
+                update_payload["hold_until"] = (
+                    rel.isoformat() if (rel is not None and rel > trip_end)
+                    else trip_end.isoformat()
+                )
+            # For an open (unreleased) row, release it at trip_end.
+            if rel is None:
+                update_payload["released_at"] = trip_end.isoformat()
+                update_payload["released_reason"] = reason
+
+            if not update_payload:
+                continue
+
             try:
                 (_client().table("truck_assignments")
-                 .update({
-                     "released_at": trip_end.isoformat(),
-                     "released_reason": reason,
-                 })
+                 .update(update_payload)
                  .eq("id", a["id"])
                  .execute())
                 total += 1
+                if held:
+                    log.info("auto_release: cleared hold on %s "
+                             "(reason=%s, held_for=%s)",
+                             a["id"], a.get("hold_reason") or "?",
+                             (trip_end - (rel or trip_end)))
             except Exception as exc:
                 log.warning("auto_release: update failed for %s: %s",
                             a["id"], exc)
@@ -1365,6 +1440,12 @@ def resolve_trip_driver(imei: str, trip_start: datetime,
             continue
         stop = a["released_at"]
         if stop is not None and stop <= trip_start:
+            # Rule 1b: a held assignment still owns this trip even
+            # though it was dispatch-released before the trip started.
+            # Cleared by auto_release_finished_assignments when the
+            # trip's end is detected.
+            if a.get("hold_for_attribution"):
+                return _driver_brief_cached(a["driver_id"])
             continue
         return _driver_brief_cached(a["driver_id"])
 
@@ -1399,14 +1480,124 @@ def resolve_trip_driver(imei: str, trip_start: datetime,
     return None
 
 
-def _driver_brief_cached(driver_id: str) -> dict | None:
-    """Cached `{driver_id, driver_name}` payload for resolve_trip_driver."""
-    if not driver_id:
+def resolve_trip_assignment(imei: str,
+                            trip_start: datetime,
+                            trip_end: datetime | None = None
+                            ) -> dict | None:
+    """Resolve the assignment row that owns a trip.
+
+    Same matching rules as `resolve_trip_driver` (exact window → Rule
+    1b hold → mid-trip), but returns the *whole* assignment brief so
+    callers (compute_report, incidents blueprint) get the
+    assignment_id alongside the driver.
+
+    Returns:
+      {assignment_id, driver_id, driver_name, imei, truck_id,
+       assigned_at, released_at, hold_for_attribution}
+      or None.
+    """
+    if not imei or trip_start is None:
         return None
-    name = _driver_name_cached(driver_id)
-    if not name:
+
+    trip_start = _utc(trip_start)
+    rows = _fetch_assignments_for_imei(imei)
+    if not rows:
         return None
-    return {"driver_id": driver_id, "driver_name": name}
+
+    rows_sorted = sorted(
+        rows,
+        key=lambda a: a["assigned_at"] or
+        datetime.min.replace(tzinfo=timezone.utc),
+    )
+
+    chosen = None
+
+    # 1. Exact window match + Rule 1b hold.
+    for a in rows_sorted:
+        start = a["assigned_at"]
+        if start is None or start > trip_start:
+            continue
+        stop = a["released_at"]
+        if stop is not None and stop <= trip_start:
+            if a.get("hold_for_attribution"):
+                chosen = a
+                break
+            continue
+        chosen = a
+        break
+
+    # 2. Mid-trip: assignment started after the trip did, before it
+    #    ended. Requires trip_end to apply.
+    if chosen is None and trip_end is not None:
+        end = _utc(trip_end)
+        for a in rows_sorted:
+            a_start = a["assigned_at"]
+            if a_start is None or a_start <= trip_start:
+                continue
+            if a_start < end:
+                chosen = a
+            break
+
+    if chosen is None:
+        return None
+
+    return {
+        "assignment_id":        chosen["id"],
+        "driver_id":            chosen["driver_id"],
+        "driver_name":          _driver_name_cached(chosen["driver_id"]),
+        "imei":                 chosen["imei"],
+        "truck_id":             chosen["truck_id"],
+        "assigned_at":          chosen["assigned_at"],
+        "released_at":          chosen["released_at"],
+        "hold_for_attribution": bool(chosen.get("hold_for_attribution")),
+    }
+
+
+def apply_attribution_hold(assignment_id: str,
+                           reason: str,
+                           hold_until: datetime | None = None) -> None:
+    """Set (or update) the attribution hold on an assignment.
+
+    Idempotent. `reason` is one of _HOLD_REASONS; anything else is
+    rejected because a hold with an arbitrary reason makes the audit
+    trail meaningless.
+    """
+    if not assignment_id:
+        raise DriverError("Missing assignment id.")
+    if reason not in _HOLD_REASONS:
+        raise DriverError(
+            f"Cannot apply a hold with reason {reason!r}; "
+            f"allowed: {sorted(_HOLD_REASONS)}."
+        )
+    payload = {
+        "hold_for_attribution": True,
+        "hold_reason":          reason,
+    }
+    if hold_until is not None:
+        payload["hold_until"] = _utc(hold_until).isoformat()
+    try:
+        (_client().table("truck_assignments")
+         .update(payload)
+         .eq("id", assignment_id)
+         .execute())
+    except Exception as exc:
+        log.exception("apply_attribution_hold failed for %s",
+                      assignment_id)
+        raise DriverError(f"{type(exc).__name__}: {exc}") from exc
+
+    # Any change to a hold invalidates the cached assignments for the
+    # assignment's IMEI.
+    try:
+        resp = (_client().table("truck_assignments")
+                .select("imei")
+                .eq("id", assignment_id)
+                .limit(1)
+                .execute())
+        rows = resp.data or []
+        if rows:
+            _RequestCache._assignments.pop(rows[0].get("imei") or "", None)
+    except Exception:
+        log.exception("apply_attribution_hold: cache invalidate failed")
 
 
 def _driver_brief(driver_id: str) -> dict | None:
@@ -1462,6 +1653,13 @@ def annotate_trips_with_drivers(imei: str,
                 continue
             a_stop = a["released_at"]
             if a_stop is not None and a_stop <= start:
+                # Rule 1b: a held assignment still owns this trip even
+                # though it was dispatch-released before the trip
+                # started. Cleared by auto_release_finished_assignments
+                # when the trip's end is detected.
+                if a.get("hold_for_attribution"):
+                    chosen = a
+                    break
                 continue
             chosen = a
             break

@@ -19,7 +19,7 @@ from flask import (
 )
 
 from config import TEMPLATE_PATH, OUTPUT_DIR, FLASK_SECRET, FLASK_DEBUG
-from decorators import login_required
+from decorators import login_required, has_any_role
 from jimi import RateLimitExceeded
 from report import (
     compute_report, write_excel, write_bulk_excel,
@@ -34,6 +34,9 @@ from services import drivers as drivers_svc
 from services.previews import (
     store_preview, get_preview, mark_ready_reports, mark_failed,
 )
+# Backwards-compatible alias so older call sites (`_run_preview_single`)
+# keep working without a NameError.
+mark_preview_failed = mark_failed
 from services.ratelimit import status as ratelimit_status, is_rate_limited
 from services import report_jobs
 from services import job_worker
@@ -174,6 +177,7 @@ from blueprints.auth       import bp as auth_bp
 from blueprints.admin      import bp as admin_bp
 from blueprints.live_fleet import bp as live_fleet_bp
 from blueprints.drivers    import bp as drivers_bp
+from blueprints.incidents  import bp as incidents_bp
 from blueprints.fuel       import bp as fuel_bp
 from blueprints.webhook    import bp as webhook_bp
 from blueprints import trip_history as trip_history_bp
@@ -188,6 +192,7 @@ app.register_blueprint(auth_bp)
 app.register_blueprint(admin_bp)
 app.register_blueprint(live_fleet_bp)
 app.register_blueprint(drivers_bp)
+app.register_blueprint(incidents_bp)
 app.register_blueprint(fuel_bp)
 app.register_blueprint(webhook_bp)
 
@@ -260,6 +265,16 @@ def fmt_duration(seconds):
     m = (total % 3600) // 60
     s = total % 60
     return f"{h}:{m:02d}:{s:02d}"
+
+
+@app.template_filter("can_edit_incidents")
+def can_edit_incidents(_ignored=None):
+    """Template filter: can the current session edit incidents?
+
+    Pass any value (`{{ '' | can_edit_incidents }}`) — the argument
+    exists so the filter can be used inline.
+    """
+    return has_any_role("incidents_edit")
 
 
 # ---------------------------------------------------------------------------
@@ -492,38 +507,6 @@ def _merge_manual(old: dict | None, new: dict) -> dict:
         merged[k] = v
     return merged
 
-
-def _normalise_submitted_manual(raw: dict) -> dict:
-    if not isinstance(raw, dict):
-        return {}
-
-    out: dict = {}
-    mapping = {
-        "meta_driver_name":        "driver_name",
-        "meta_waybill_no":         "waybill_no",
-        "meta_out_of_fuel":        "out_of_fuel",
-        "meta_accidents":          "accidents",
-        "meta_tyres":              "tyres_damaged",
-        "meta_breakdown":          "breakdown",
-        "meta_comments":           "comments",
-        "meta_maintenance_issues": "maintenance_issues",
-    }
-    for form_key, manual_key in mapping.items():
-        val = (raw.get(form_key) or "").strip()
-        if val:
-            out[manual_key] = val
-
-    sig = (raw.get("meta_signature") or "").strip()
-    if sig:
-        out["signature"] = sig
-        out["signature_kind"] = raw.get("meta_signature_kind") or "image"
-
-    osig = (raw.get("meta_officer_signature") or "").strip()
-    if osig:
-        out["officer_signature"] = osig
-        out["officer_signature_kind"] = raw.get("meta_officer_signature_kind") or "image"
-
-    return out
 
 
 def _preview_job_id_from_form() -> str | None:
@@ -808,9 +791,25 @@ def index():
                            can_use_drivers=_has_driver_access())
 
 
+# /api/usage is polled every 60s by the usage pill and every 30s by
+# the rate-limit modal. With multiple tabs open, that's 2N requests
+# per minute per user — each one hit Supabase. Cache the response
+# for 5 seconds so a fleet of pollers collapses to one query every
+# 5s per worker process.
+_USAGE_CACHE = {"body": None, "expires_at": 0.0}
+_USAGE_CACHE_LOCK = threading.Lock()
+_USAGE_CACHE_TTL_SECONDS = 5.0
+
+
 @app.route("/api/usage")
 @login_required
 def api_usage():
+    now = time.time()
+    with _USAGE_CACHE_LOCK:
+        cached = _USAGE_CACHE["body"]
+        if cached is not None and now < _USAGE_CACHE["expires_at"]:
+            return jsonify(cached)
+
     s = ratelimit_status()
     calls = s.get("calls", {})
     total = calls.get("total", 0)
@@ -833,6 +832,10 @@ def api_usage():
             + (f" ({location:,}/{quota_loc:,} location)" if location else "")
         ),
     }
+
+    with _USAGE_CACHE_LOCK:
+        _USAGE_CACHE["body"] = s
+        _USAGE_CACHE["expires_at"] = now + _USAGE_CACHE_TTL_SECONDS
     return jsonify(s)
 
 
@@ -1216,6 +1219,32 @@ def preview_job_trip(job_id, item_id):
         reports = [item["computed"]]
         current_index = 0
 
+    # Refresh incidents from the DB so edits saved on a *different*
+    # page load are reflected here immediately. `computed_json` is a
+    # snapshot from when the trip was first computed; it will not see
+    # any later `truck_incidents` updates.
+    from services import incidents as incidents_svc
+    try:
+        _cur = reports[current_index] or {}
+        _assignment_id = None
+        if _cur.get("imei") and _cur.get("trip_start"):
+            _resolved = drivers_svc.resolve_trip_assignment(
+                _cur["imei"], _cur["trip_start"],
+                trip_end=_cur.get("trip_end"),
+            )
+            _assignment_id = (_resolved or {}).get("assignment_id")
+        _cur["incidents"] = incidents_svc.list_for_report(
+            assignment_id=_assignment_id,
+            imei=_cur.get("imei"),
+            trip_end=_cur.get("trip_end"),
+        )
+        reports[current_index] = _cur
+    except Exception:
+        log.exception(
+            "preview_job_trip: incident refresh failed; "
+            "showing snapshot from computed_json"
+        )
+
     is_admin = session.get("role") in ("admin", "super_admin")
     try:
         from blueprints.drivers import _driver_choices_for_admin
@@ -1234,15 +1263,16 @@ def preview_job_trip(job_id, item_id):
         reports=reports,
         current_index=current_index,
         computed=reports[current_index],
-        # Pass the item's saved manual so the waybill, signatures, and
-        # stats pre-fill when the user opens a trip they've edited
-        # before. Falls back to {} for a fresh trip.
         manual=item.get("manual") or {},
         report_id=None,
         job_id=job_id,
         item_id=item_id,
         driver_choices=driver_choices,
         driver_locked=not is_admin,
+        incident_breakdown_issues=incidents_svc.list_breakdown_issues(
+            active_only=True),
+        incident_locations=incidents_svc.list_locations(active_only=True),
+        tyre_layout=incidents_svc.tyre_layout(),
     )
 
 
@@ -1322,6 +1352,29 @@ def preview_show(preview_id):
         current_index = 0
     current_index = max(0, min(current_index, len(reports) - 1))
 
+    # Refresh incidents from the DB so a save made moments ago is
+    # reflected on the re-rendered page.
+    from services import incidents as incidents_svc
+    try:
+        _cur = reports[current_index] or {}
+        _assignment_id = None
+        if _cur.get("imei") and _cur.get("trip_start"):
+            _resolved = drivers_svc.resolve_trip_assignment(
+                _cur["imei"], _cur["trip_start"],
+                trip_end=_cur.get("trip_end"),
+            )
+            _assignment_id = (_resolved or {}).get("assignment_id")
+        _cur["incidents"] = incidents_svc.list_for_report(
+            assignment_id=_assignment_id,
+            imei=_cur.get("imei"),
+            trip_end=_cur.get("trip_end"),
+        )
+        reports[current_index] = _cur
+    except Exception:
+        log.exception(
+            "preview_show: incident refresh failed; showing snapshot"
+        )
+
     is_admin = session.get("role") in ("admin", "super_admin")
     try:
         from blueprints.drivers import _driver_choices_for_admin
@@ -1332,6 +1385,7 @@ def preview_show(preview_id):
         log.exception("preview_show: could not build driver choices")
         driver_choices = []
 
+    from services import incidents as incidents_svc
     return render_template(
         "preview.html", loading=False, view_mode=False, is_bulk=False,
         preview_id=preview_id, state=state, reports=reports,
@@ -1339,6 +1393,10 @@ def preview_show(preview_id):
         manual={}, report_id=None,
         driver_choices=driver_choices,
         driver_locked=not is_admin,
+        incident_breakdown_issues=incidents_svc.list_breakdown_issues(
+            active_only=True),
+        incident_locations=incidents_svc.list_locations(active_only=True),
+        tyre_layout=incidents_svc.tyre_layout(),
     )
 
 
@@ -1772,6 +1830,29 @@ def report_view(report_id):
         current_index = 0
     current_index = max(0, min(current_index, len(reports) - 1))
 
+    # Refresh incidents from the DB so a save made moments ago is
+    # reflected on the re-rendered page.
+    from services import incidents as incidents_svc
+    try:
+        _cur = reports[current_index] or {}
+        _assignment_id = None
+        if _cur.get("imei") and _cur.get("trip_start"):
+            _resolved = drivers_svc.resolve_trip_assignment(
+                _cur["imei"], _cur["trip_start"],
+                trip_end=_cur.get("trip_end"),
+            )
+            _assignment_id = (_resolved or {}).get("assignment_id")
+        _cur["incidents"] = incidents_svc.list_for_report(
+            assignment_id=_assignment_id,
+            imei=_cur.get("imei"),
+            trip_end=_cur.get("trip_end"),
+        )
+        reports[current_index] = _cur
+    except Exception:
+        log.exception(
+            "report_view: incident refresh failed; showing snapshot"
+        )
+
     existing_manual = row.get("manual_json") or {}
     if is_bulk:
         current_manual = existing_manual.get(str(current_index), {})
@@ -1799,6 +1880,7 @@ def report_view(report_id):
         log.exception("report_view: could not build driver choices")
         driver_choices = []
 
+    from services import incidents as incidents_svc
     return render_template(
         "preview.html", loading=False, view_mode=True, is_bulk=is_bulk,
         preview_id=report_id, report_id=report_id,
@@ -1807,6 +1889,10 @@ def report_view(report_id):
         computed=reports[current_index], manual=current_manual,
         driver_choices=driver_choices,
         driver_locked=not is_admin,
+        incident_breakdown_issues=incidents_svc.list_breakdown_issues(
+            active_only=True),
+        incident_locations=incidents_svc.list_locations(active_only=True),
+        tyre_layout=incidents_svc.tyre_layout(),
     )
 
 
@@ -1986,6 +2072,189 @@ def report_edit_meta(report_id):
                                 trip=trip_index))
 
     return redirect(url_for("reports"))
+
+
+# ---------------------------------------------------------------------------
+# Inline incident edit from the preview page
+# ---------------------------------------------------------------------------
+
+@app.route("/preview/job/<job_id>/items/<item_id>/incidents/<incident_id>/edit",
+           methods=["POST"])
+@login_required
+def preview_job_edit_incident(job_id, item_id, incident_id):
+    from services import incidents as incidents_svc
+
+    if not has_any_role("incidents_edit"):
+        abort(403)
+
+    job = report_jobs.get_job(job_id)
+    if not job:
+        flash("Preview job not found.", "error")
+        return redirect(url_for("index"))
+    if (job["created_by"]
+            and job["created_by"] != session.get("user_id")
+            and session.get("role") not in ("admin", "super_admin")):
+        abort(403)
+
+    existing = incidents_svc.get_incident(incident_id)
+    if not existing:
+        flash("Incident not found.", "error")
+        return redirect(url_for("preview_job_trip",
+                                job_id=job_id, item_id=item_id))
+
+    fields: dict = {}
+    itype = existing["incident_type"]
+    if itype == "accident":
+        fields["severity"] = (request.form.get("severity") or "").strip() or None
+    if itype == "breakdown":
+        fields["issue_code"] = (request.form.get("issue_code") or "").strip() or None
+    if itype == "out_of_fuel":
+        raw_q = (request.form.get("quantity") or "").strip()
+        try:
+            fields["quantity"] = int(raw_q) if raw_q else None
+        except (TypeError, ValueError):
+            fields["quantity"] = None
+        from blueprints.incidents import _extract_out_of_fuel_events_from_form
+        fields["out_of_fuel_events"] = _extract_out_of_fuel_events_from_form()
+    if itype == "tyres_damaged":
+        from blueprints.incidents import _extract_tyre_details_from_form
+        td = _extract_tyre_details_from_form()
+        if not td:
+            # Preserve the existing rows: clearing all tyres makes the
+            # incident invalid (the CHECK enforces ≥1 position). Refuse
+            # rather than silently corrupt the record.
+            flash("Select at least one tyre position to save the "
+                  "change — an incident of type 'tyres damaged' must "
+                  "have at least one tyre.", "error")
+            return redirect(request.referrer or url_for("index"))
+        fields["tyre_details"] = td
+    fields["notes"]       = (request.form.get("notes") or "").strip() or None
+    fields["location_id"] = (request.form.get("location_id") or "").strip() or None
+
+    try:
+        incidents_svc.update_incident(incident_id, **fields)
+    except incidents_svc.IncidentError as exc:
+        flash(str(exc), "error")
+
+    return redirect(url_for("preview_job_trip", job_id=job_id, item_id=item_id))
+
+@app.route("/preview/<preview_id>/incidents/<incident_id>/edit",
+           methods=["POST"])
+@login_required
+def preview_edit_incident(preview_id, incident_id):
+    from services import incidents as incidents_svc
+
+    if not has_any_role("incidents_edit"):
+        abort(403)
+
+    state = get_preview(preview_id)
+    if not state:
+        flash("Preview expired or not found.", "error")
+        return redirect(url_for("index"))
+    if (state.get("created_by")
+            and state["created_by"] != session.get("user_id")
+            and session.get("role") not in ("admin", "super_admin")):
+        abort(403)
+
+    existing = incidents_svc.get_incident(incident_id)
+    if not existing:
+        flash("Incident not found.", "error")
+        return redirect(url_for("preview_show", preview_id=preview_id))
+
+    fields: dict = {}
+    itype = existing["incident_type"]
+    if itype == "accident":
+        fields["severity"] = (request.form.get("severity") or "").strip() or None
+    if itype == "breakdown":
+        fields["issue_code"] = (request.form.get("issue_code") or "").strip() or None
+    if itype == "out_of_fuel":
+        raw_q = (request.form.get("quantity") or "").strip()
+        try:
+            fields["quantity"] = int(raw_q) if raw_q else None
+        except (TypeError, ValueError):
+            fields["quantity"] = None
+        from blueprints.incidents import _extract_out_of_fuel_events_from_form
+        fields["out_of_fuel_events"] = _extract_out_of_fuel_events_from_form()
+    if itype == "tyres_damaged":
+        from blueprints.incidents import _extract_tyre_details_from_form
+        td = _extract_tyre_details_from_form()
+        if not td:
+            flash("Select at least one tyre position to save the "
+                  "change — an incident of type 'tyres damaged' must "
+                  "have at least one tyre.", "error")
+            return redirect(request.referrer or url_for("index"))
+        fields["tyre_details"] = td
+    fields["notes"]       = (request.form.get("notes") or "").strip() or None
+    fields["location_id"] = (request.form.get("location_id") or "").strip() or None
+
+    try:
+        incidents_svc.update_incident(incident_id, **fields)
+        flash("Incident updated.", "success")
+    except incidents_svc.IncidentError as exc:
+        flash(str(exc), "error")
+
+    return redirect(url_for("preview_show", preview_id=preview_id))
+
+
+
+
+@app.route("/reports/<report_id>/incidents/<incident_id>/edit",
+           methods=["POST"])
+@login_required
+def report_edit_incident(report_id, incident_id):
+    from services import incidents as incidents_svc
+
+    if not has_any_role("incidents_edit"):
+        abort(403)
+
+    row = reports_repo.get_full(report_id)
+    if not row:
+        flash("Report not found.", "error")
+        return redirect(url_for("reports"))
+    owner = row.get("created_by")
+    if (owner
+            and owner != session.get("user_id")
+            and session.get("role") not in ("admin", "super_admin")):
+        abort(403)
+
+    existing = incidents_svc.get_incident(incident_id)
+    if not existing:
+        flash("Incident not found.", "error")
+        return redirect(url_for("report_view", report_id=report_id))
+
+    fields: dict = {}
+    itype = existing["incident_type"]
+    if itype == "accident":
+        fields["severity"] = (request.form.get("severity") or "").strip() or None
+    if itype == "breakdown":
+        fields["issue_code"] = (request.form.get("issue_code") or "").strip() or None
+    if itype == "out_of_fuel":
+        raw_q = (request.form.get("quantity") or "").strip()
+        try:
+            fields["quantity"] = int(raw_q) if raw_q else None
+        except (TypeError, ValueError):
+            fields["quantity"] = None
+        from blueprints.incidents import _extract_out_of_fuel_events_from_form
+        fields["out_of_fuel_events"] = _extract_out_of_fuel_events_from_form()
+    if itype == "tyres_damaged":
+        from blueprints.incidents import _extract_tyre_details_from_form
+        td = _extract_tyre_details_from_form()
+        if not td:
+            flash("Select at least one tyre position to save the "
+                  "change — an incident of type 'tyres damaged' must "
+                  "have at least one tyre.", "error")
+            return redirect(request.referrer or url_for("index"))
+        fields["tyre_details"] = td
+    fields["notes"]       = (request.form.get("notes") or "").strip() or None
+    fields["location_id"] = (request.form.get("location_id") or "").strip() or None
+
+    try:
+        incidents_svc.update_incident(incident_id, **fields)
+    except incidents_svc.IncidentError as exc:
+        flash(str(exc), "error")
+
+    return redirect(url_for("report_view", report_id=report_id,
+                            trip=request.form.get("trip_index", 0)))
 
 
 @app.route("/api/jobs")

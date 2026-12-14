@@ -1,0 +1,285 @@
+{% extends "base.html" %}
+{% from "incidents/_macros.html" import
+     incident_type_badge, severity_badge, tyre_summary %}
+
+{% block heading %}Incidents{% endblock %}
+
+{% block body_class %}wide{% endblock %}
+
+{% block content %}
+
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;
+              gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <h2 style="font-size:1.1rem;margin:0;">
+      Reported incidents
+      <span class="muted" style="font-size:0.85rem;font-weight:400;">
+        ({{ rows|length }})
+      </span>
+    </h2>
+    {% if can_report %}
+      <a class="btn-download" href="{{ url_for('incidents.report') }}"
+         style="background:#1e5f9e;text-decoration:none;">
+        + Report incident
+      </a>
+    {% endif %}
+  </div>
+
+  {% if can_manage_codes or can_manage_locations %}
+    <div style="margin-bottom:1rem;display:flex;gap:0.6rem;flex-wrap:wrap;">
+      {% if can_manage_codes %}
+        <a class="btn-edit" style="text-decoration:none;"
+           href="{{ url_for('incidents.breakdown_issues') }}">
+          Manage issue codes
+        </a>
+      {% endif %}
+      {% if can_manage_locations %}
+        <a class="btn-edit" style="text-decoration:none;"
+           href="{{ url_for('incidents.locations') }}">
+          Manage locations
+        </a>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <form method="get" class="filter-bar"
+        style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:flex-end;
+               margin-bottom:1rem;">
+    <input type="hidden" name="page" value="1">
+    <input type="hidden" name="per_page" value="{{ per_page }}">
+    <div class="field-inline" style="flex:1 1 140px;">
+      <label for="f-truck">Truck</label>
+      <input type="text" id="f-truck" name="truck"
+             value="{{ filters.truck or '' }}" placeholder="e.g. GN 1685-23">
+    </div>
+    <div class="field-inline" style="flex:1 1 140px;">
+      <label for="f-driver">Driver name</label>
+      <input type="text" id="f-driver" name="driver"
+             value="{{ filters.driver or '' }}" placeholder="e.g. Kelvin">
+    </div>
+    <div class="field-inline" style="flex:0 1 140px;">
+      <label for="f-type">Type</label>
+      <select id="f-type" name="type">
+        <option value="">All</option>
+        {% for t in incident_types %}
+          <option value="{{ t }}"
+                  {% if filters.type == t %}selected{% endif %}>
+            {{ t|replace('_',' ')|capitalize }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="field-inline" style="flex:0 1 160px;">
+      <label for="f-location">Location</label>
+      <select id="f-location" name="location_id">
+        <option value="">All</option>
+        {% for loc in locations %}
+          <option value="{{ loc.id }}"
+                  {% if filters.location_id == loc.id %}selected{% endif %}>
+            {{ loc.name }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field-inline" style="flex:0 1 150px;">
+      <label for="f-begin">From</label>
+      <input type="date" id="f-begin" name="begin"
+             value="{{ filters.begin or '' }}">
+    </div>
+    <div class="field-inline" style="flex:0 1 150px;">
+      <label for="f-end">To</label>
+      <input type="date" id="f-end" name="end"
+             value="{{ filters.end or '' }}">
+    </div>
+    <div>
+      <button type="submit">Filter</button>
+    </div>
+    {% if filters.truck or filters.driver or filters.type
+          or filters.location_id or filters.begin or filters.end %}
+      <div>
+        <a href="{{ url_for('incidents.index') }}"
+           class="btn-edit"
+           style="text-decoration:none;">Clear</a>
+      </div>
+    {% endif %}
+  </form>
+
+  {% if rows %}
+    <div class="table-scroll">
+      <table class="preview-table">
+        <thead>
+          <tr>
+            <th>Reported</th>
+            <th>Truck</th>
+            <th>Driver</th>
+            <th>Type</th>
+            <th>Details</th>
+            <th>Location</th>
+            <th>Notes</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+            <tr>
+              <td style="white-space:nowrap;text-align:left;">
+                {% if r.reported_at %}
+                  {{ r.reported_at.strftime('%Y-%m-%d') }}<br>
+                  <span class="muted" style="font-size:0.85em;">
+                    {{ r.reported_at.strftime('%H:%M') }}
+                  </span>
+                {% else %}—{% endif %}
+              </td>
+              <td style="text-align:left;white-space:nowrap;">
+                {{ r.truck_display }}
+              </td>
+              <td style="text-align:left;">
+                {{ r.driver_name or '—' }}
+              </td>
+              <td style="text-align:left;">
+                {{ incident_type_badge(r.incident_type) }}
+              </td>
+              <td style="text-align:left;">
+                {% if r.incident_type == 'accident' %}
+                  {{ severity_badge(r.severity) }}
+                {% elif r.incident_type == 'breakdown' %}
+                  {{ r.issue_label or r.issue_code }}
+                {% elif r.incident_type == 'out_of_fuel' %}
+                  <span style="display:inline-block;font-size:0.8rem;
+                               background:#eaf2fb;color:#1e5f9e;
+                               padding:1px 8px;border-radius:6px;
+                               font-weight:600;">
+                    {{ r.quantity }}×
+                  </span>
+                {% elif r.incident_type == 'tyres_damaged' %}
+                  {{ tyre_summary(r.tyre_details) }}
+                {% else %}
+                  <span class="muted">—</span>
+                {% endif %}
+              </td>
+              <td style="text-align:left;font-size:0.82rem;color:#555;">
+                {% if r.incident_type == 'out_of_fuel' %}
+                  {% if r.out_of_fuel_events %}
+                    {% set seen = [] %}
+                    {% for ev in r.out_of_fuel_events %}
+                      {% if ev.location_text and ev.location_text not in seen %}
+                        {% set _ = seen.append(ev.location_text) %}
+                      {% endif %}
+                    {% endfor %}
+                    {% if seen %}
+                      {{ seen|join(', ') }}
+                    {% else %}
+                      —
+                    {% endif %}
+                  {% else %}
+                    —
+                  {% endif %}
+                {% else %}
+                  {{ r.location_text or '—' }}
+                {% endif %}
+              </td>
+              <td style="text-align:left;font-size:0.82rem;color:#555;
+                         max-width:220px;overflow:hidden;
+                         text-overflow:ellipsis;white-space:nowrap;"
+                  title="{{ r.notes }}">
+                {{ r.notes }}
+              </td>
+              <td style="text-align:right;">
+                <a class="btn-edit"
+                   href="{{ url_for('incidents.detail',
+                                    incident_id=r.id) }}"
+                   style="text-decoration:none;">View</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">
+      No incidents match the current filters.
+      {% if not (filters.truck or filters.driver or filters.type
+                 or filters.location_id
+                 or filters.begin or filters.end) %}
+        Report the first one using the button above.
+      {% endif %}
+    </p>
+  {% endif %}
+
+  {# ---- Pagination + per-page selector ---- #}
+  {% set _base_args = {
+       'truck': filters.truck,
+       'driver': filters.driver,
+       'type': filters.type,
+       'location_id': filters.location_id,
+       'begin': filters.begin,
+       'end': filters.end,
+     } %}
+  <div style="display:flex;justify-content:space-between;align-items:center;
+              flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
+    <div class="muted" style="font-size:0.85rem;">
+      {% if total %}
+        Showing
+        {{ (page - 1) * per_page + 1 }}–{{ [page * per_page, total] | min }}
+        of {{ total }} incident{{ 's' if total != 1 else '' }}
+      {% else %}
+        No incidents
+      {% endif %}
+    </div>
+
+    <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+      <form method="get"
+            action="{{ url_for('incidents.index') }}"
+            style="display:flex;align-items:center;gap:0.4rem;margin:0;">
+        {# Carry the current filters through so a per-page change
+           doesn't wipe them. `page` is forced to 1 by the rebuild. #}
+        {% for k, v in _base_args.items() %}
+          {% if v %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endif %}
+        {% endfor %}
+        <input type="hidden" name="page" value="1">
+        <label for="per-page" style="margin:0;font-size:0.82rem;">
+          Per page
+        </label>
+        <select id="per-page" name="per_page" style="width:auto;"
+                onchange="this.form.submit();">
+          {% for n in [10, 25, 50, 100] %}
+            <option value="{{ n }}"
+                    {% if per_page == n %}selected{% endif %}>{{ n }}</option>
+          {% endfor %}
+        </select>
+      </form>
+
+      {% if total_pages > 1 %}
+        <div style="display:flex;align-items:center;gap:0.35rem;">
+          {% if page > 1 %}
+            <a class="btn-edit" style="text-decoration:none;"
+               href="{{ url_for('incidents.index',
+                                page=page - 1, per_page=per_page,
+                                **_base_args) }}">← Prev</a>
+          {% else %}
+            <span class="btn-edit"
+                  style="opacity:0.4;text-decoration:none;">← Prev</span>
+          {% endif %}
+
+          <span style="font-size:0.85rem;color:#4b5563;
+                       padding:0 0.35rem;">
+            Page {{ page }} of {{ total_pages }}
+          </span>
+
+          {% if page < total_pages %}
+            <a class="btn-edit" style="text-decoration:none;"
+               href="{{ url_for('incidents.index',
+                                page=page + 1, per_page=per_page,
+                                **_base_args) }}">Next →</a>
+          {% else %}
+            <span class="btn-edit"
+                  style="opacity:0.4;text-decoration:none;">Next →</span>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% endblock %}

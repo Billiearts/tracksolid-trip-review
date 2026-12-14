@@ -1,0 +1,257 @@
+{% extends "base.html" %}
+{% from "incidents/_macros.html" import
+     incident_type_badge, severity_badge, tyre_summary,
+     tyre_picker, out_of_fuel_events_picker, location_picker %}
+
+{% block heading %}Incident detail{% endblock %}
+
+{% block content %}
+
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;
+              flex-wrap:wrap;gap:0.6rem;margin-bottom:1rem;">
+    <h2 style="font-size:1.1rem;margin:0;">
+      {{ incident.truck_display }}
+      {% if incident.driver_name %} · {{ incident.driver_name }}{% endif %}
+    </h2>
+    <a href="{{ url_for('incidents.index') }}" class="btn-edit"
+       style="text-decoration:none;">← Back</a>
+  </div>
+
+  <table class="admin-table" style="max-width:560px;">
+    <tbody>
+      <tr><th style="width:160px;">Reported</th>
+          <td>{% if incident.reported_at %}
+                {{ incident.reported_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC
+              {% else %}—{% endif %}</td></tr>
+      <tr><th>Type</th>
+          <td>{{ incident_type_badge(incident.incident_type) }}</td></tr>
+
+      {% if incident.incident_type == 'accident' %}
+        <tr><th>Severity</th>
+            <td>{{ severity_badge(incident.severity) }}</td></tr>
+
+      {% elif incident.incident_type == 'breakdown' %}
+        <tr><th>Issue</th>
+            <td>{{ incident.issue_label or incident.issue_code }}</td></tr>
+
+      {% elif incident.incident_type == 'out_of_fuel' %}
+        <tr><th>Times ran out</th>
+            <td><strong>{{ incident.quantity }}</strong></td></tr>
+        <tr><th>Events</th>
+            <td>
+              {% if incident.out_of_fuel_events %}
+                <ul style="margin:0;padding-left:1.1rem;">
+                  {% for ev in incident.out_of_fuel_events %}
+                    <li>
+                      {{ ev.occurred_at[:16] | replace('T', ' ') }} UTC
+                      — {{ ev.location_text or '—' }}
+                    </li>
+                  {% endfor %}
+                </ul>
+              {% else %}
+                <span class="muted">—</span>
+              {% endif %}
+            </td></tr>
+
+      {% elif incident.incident_type == 'tyres_damaged' %}
+        <tr><th>Positions</th>
+            <td>{{ tyre_summary(incident.tyre_details) }}</td></tr>
+        <tr><th>Details</th>
+            <td>
+              {% for t in incident.tyre_details %}
+                <div style="font-size:0.85rem;">
+                  Axle {{ t.position }} · {{ t.side }} · {{ t.damage }}
+                </div>
+              {% endfor %}
+            </td></tr>
+      {% endif %}
+
+      {% if incident.incident_type != 'out_of_fuel' %}
+        <tr><th>Location</th>
+            <td>{{ incident.location_text or '—' }}</td></tr>
+      {% endif %}
+
+      <tr><th>Notes</th>
+          <td style="white-space:pre-wrap;">{{ incident.notes or '—' }}</td></tr>
+    </tbody>
+  </table>
+</div>
+
+{% if can_edit %}
+<div class="card">
+  <details>
+    <summary style="cursor:pointer;font-size:1rem;font-weight:500;
+                    padding:0.25rem 0;">
+      Edit this incident
+    </summary>
+    <form method="post"
+          action="{{ url_for('incidents.edit', incident_id=incident.id) }}"
+          style="margin-top:1rem;">
+
+      {% if incident.incident_type == 'accident' %}
+        <div class="field">
+          <label for="severity">Severity</label>
+          <select id="severity" name="severity">
+            <option value="">— pick one —</option>
+            {% for s in severities %}
+              <option value="{{ s }}"
+                      {% if incident.severity == s %}selected{% endif %}>
+                {{ s|capitalize }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+      {% elif incident.incident_type == 'breakdown' %}
+        <div class="field">
+          <label for="issue_code">Issue</label>
+          <select id="issue_code" name="issue_code">
+            {% for r in breakdown_issues %}
+              <option value="{{ r.code }}"
+                      {% if incident.issue_code == r.code %}selected{% endif %}>
+                {{ r.label }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+      {% elif incident.incident_type == 'out_of_fuel' %}
+        {{ out_of_fuel_events_picker(
+             incident.out_of_fuel_events, incident.quantity,
+             quantity_max, locations) }}
+
+      {% elif incident.incident_type == 'tyres_damaged' %}
+        {{ tyre_picker(incident.tyre_details, tyre_layout, tyre_damages,
+                       field_prefix='edit') }}
+      {% endif %}
+
+      {# Out-of-fuel carries its own per-event location pickers. #}
+      {% if incident.incident_type != 'out_of_fuel' %}
+        {{ location_picker(locations, incident.location_id) }}
+      {% endif %}
+
+      <div class="field">
+        <label for="notes">Notes</label>
+        <textarea id="notes" name="notes" rows="3">{{ incident.notes }}</textarea>
+      </div>
+
+      <button type="submit">Save changes</button>
+    </form>
+  </details>
+</div>
+
+<script>
+(function () {
+  function initQuantityPicker(root) {
+    const qtyInput = root.querySelector('.qty-input');
+    const buttons  = root.querySelectorAll('.qty-btn');
+    if (!qtyInput || !buttons.length) return;
+
+    function setActive(val) {
+      buttons.forEach(b => {
+        const v = b.dataset.qty;
+        if (v === 'other') {
+          b.classList.toggle('active',
+            val !== '' && parseInt(v, 10) !== Number(val) &&
+            Number(val) > buttons.length - 1);
+        } else {
+          b.classList.toggle('active', Number(val) === parseInt(v, 10));
+        }
+      });
+    }
+
+    buttons.forEach(b => b.addEventListener('click', (ev) => {
+  ev.preventDefault();
+  ev.stopPropagation();
+      if (b.dataset.qty === 'other') {
+        qtyInput.focus();
+        qtyInput.select();
+      } else {
+        qtyInput.value = b.dataset.qty;
+        setActive(b.dataset.qty);
+      }
+    }));
+    qtyInput.addEventListener('input', () => setActive(qtyInput.value));
+    setActive(qtyInput.value);
+  }
+  // Out-of-fuel: sync row count to quantity
+  function syncOutOfFuelRows(root) {
+    var qtyInput  = root.querySelector('.of-quantity-input');
+    var container = root.querySelector('.of-events-container');
+    if (!qtyInput || !container) return;
+    var max = parseInt(root.dataset.ofMax || '10', 10);
+    function rebuild() {
+      var n = Math.max(1, Math.min(max, parseInt(qtyInput.value, 10) || 1));
+      qtyInput.value = n;
+      while (container.children.length < n) {
+        var template = container.children[0];
+        if (!template) return;
+        var clone = template.cloneNode(true);
+        clone.querySelectorAll('input, select').forEach(function (el) {
+          if (el.tagName === 'SELECT') el.value = '';
+          else el.value = '';
+        });
+        var num = container.children.length + 1;
+        var labels = clone.querySelectorAll('label');
+        if (labels[0]) labels[0].textContent = 'Event ' + num + ' — when?';
+        container.appendChild(clone);
+      }
+      while (container.children.length > n) {
+        container.removeChild(container.lastElementChild);
+      }
+    }
+    qtyInput.addEventListener('input', rebuild);
+    qtyInput.addEventListener('change', rebuild);
+  }
+  document.querySelectorAll('.of-events').forEach(syncOutOfFuelRows);
+
+    function initTyrePicker(root) {
+    const defaultsDamage = root.querySelector('.tyre-default-damage');
+    const cells = root.querySelectorAll('.tyre-cell');
+    if (!cells.length) return;
+
+    cells.forEach(cell => {
+      // Use the cell's wrapper (parent) + querySelector so the input
+      // order inside the wrapper never matters. The previous version
+      // relied on nextElementSibling chains which break the moment a
+      // text node or new wrapper element is introduced.
+      const wrap = cell.parentElement;
+      const posInput    = wrap.querySelector('.tyre-input-pos');
+      const sideInput   = wrap.querySelector('.tyre-input-side');
+      const damageInput = wrap.querySelector('.tyre-input-damage');
+      if (!posInput || !sideInput || !damageInput) return;
+
+      cell.addEventListener('click', () => {
+        if (posInput.value) {
+          posInput.value    = '';
+          sideInput.value   = '';
+          damageInput.value = '';
+          cell.classList.remove('selected');
+          cell.style.background = '#fff';
+          cell.style.color      = '#1a2027';
+          cell.style.borderColor = '#d7dbe0';
+          cell.querySelector('.tyre-cell-detail').textContent = cell.dataset.side;
+        } else {
+          // The side is the cell's own data-side, not a global default.
+          const side   = cell.dataset.side || 'outer';
+          const damage = (defaultsDamage && defaultsDamage.value) || 'puncture';
+          posInput.value    = cell.dataset.pos;
+          sideInput.value   = side;
+          damageInput.value = damage;
+          cell.classList.add('selected');
+          cell.style.background = '#eaf2fb';
+          cell.style.color      = '#1e5f9e';
+          cell.style.borderColor = '#1e5f9e';
+          cell.querySelector('.tyre-cell-detail').textContent =
+            side + ' · ' + damage;
+        }
+      });
+    });
+  }
+  document.querySelectorAll('.tyre-picker').forEach(initTyrePicker);
+})();
+</script>
+{% endif %}
+
+{% endblock %}

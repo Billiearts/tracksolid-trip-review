@@ -29,15 +29,22 @@ bp = Blueprint("admin", __name__, url_prefix="/admin")
 
 
 _EXTRA_ROLE_KEYS = {
-    "extra_live_fleet_view":       "live_fleet_view",
-    "extra_drivers_view":          "drivers_view",
-    "extra_drivers_add":           "drivers_add",
-    "extra_drivers_edit":          "drivers_edit",
-    "extra_drivers_assign":        "drivers_assign",
-    "extra_drivers_report":        "drivers_report",
-    "extra_fuel_view":             "fuel_view",
-    "extra_trip_history_view":     "trip_history_view",
-    "extra_drivers_override_trip": "drivers_override_trip",
+    "extra_live_fleet_view":           "live_fleet_view",
+    "extra_drivers_view":              "drivers_view",
+    "extra_drivers_add":               "drivers_add",
+    "extra_drivers_edit":              "drivers_edit",
+    "extra_drivers_assign":            "drivers_assign",
+    "extra_drivers_report":            "drivers_report",
+    "extra_fuel_view":                 "fuel_view",
+    "extra_trip_history_view":         "trip_history_view",
+    "extra_drivers_override_trip":     "drivers_override_trip",
+    # Incidents — five independent capabilities. Any of them grants
+    # at least read access to the Incidents tab.
+    "extra_incidents_view":            "incidents_view",
+    "extra_incidents_report":          "incidents_report",
+    "extra_incidents_edit":            "incidents_edit",
+    "extra_incidents_manage_codes":    "incidents_manage_codes",
+    "extra_incidents_manage_locations": "incidents_manage_locations",
 }
 
 

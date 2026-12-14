@@ -158,7 +158,6 @@
             <th>Staff ID</th>
             <th>Role</th>
             <th>Current truck</th>
-            <th>Assigned by</th>
             <th></th>
           </tr>
         </thead>
@@ -182,15 +181,6 @@
                   {{ d.current_assignment.truck_id or d.current_assignment.imei }}
                 {% else %}
                   <span class="muted">Unassigned</span>
-                {% endif %}
-              </td>
-              <td>
-                {% if d.current_assignment and d.current_assignment.assigned_by_name %}
-                  {{ d.current_assignment.assigned_by_name }}
-                {% elif d.current_assignment and d.current_assignment.assigned_by_email %}
-                  {{ d.current_assignment.assigned_by_email }}
-                {% else %}
-                  <span class="muted">—</span>
                 {% endif %}
               </td>
               <td style="text-align:right; white-space:nowrap;">

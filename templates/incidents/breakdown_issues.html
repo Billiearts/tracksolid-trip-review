@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% block heading %}Breakdown issue codes{% endblock %}
+
+{% block content %}
+
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;
+              gap:1rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <h2 style="font-size:1.1rem;margin:0;">
+      Manage issue codes
+      <span class="muted" style="font-size:0.85rem;font-weight:400;">
+        ({{ issues|length }})
+      </span>
+    </h2>
+    <a href="{{ url_for('incidents.index') }}" class="btn-edit"
+       style="text-decoration:none;">← Back to incidents</a>
+  </div>
+
+  <p class="muted" style="margin:0 0 1rem;">
+    These are the options offered in the Breakdown typeahead. Add or
+    deactivate codes below — inactive ones are hidden from reporters
+    but kept on existing incidents.
+  </p>
+
+  {% if issues %}
+    <div class="table-scroll">
+      <table class="preview-table">
+        <thead>
+          <tr>
+            <th style="text-align:left;">Code</th>
+            <th style="text-align:left;">Label</th>
+            <th>Active</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in issues %}
+            <tr>
+              <td style="text-align:left;">
+                <code>{{ r.code }}</code>
+              </td>
+              <td style="text-align:left;">{{ r.label }}</td>
+              <td>
+                {% if r.active %}
+                  <span class="status status-done">Active</span>
+                {% else %}
+                  <span class="status status-queued">Inactive</span>
+                {% endif %}
+              </td>
+              <td style="text-align:right;">
+                <form method="post"
+                      action="{{ url_for('incidents.breakdown_issues') }}"
+                      style="display:inline;">
+                  <input type="hidden" name="action" value="toggle">
+                  <input type="hidden" name="code" value="{{ r.code }}">
+                  <input type="hidden" name="active"
+                         value="{{ '0' if r.active else '1' }}">
+                  <button type="submit" class="btn-edit"
+                          style="background:{% if r.active %}#fde7e7{% else %}#eaf2fb{% endif %};
+                                 color:{% if r.active %}#a02525{% else %}#1e5f9e{% endif %};
+                                 border-color:{% if r.active %}#e2b3b3{% else %}#c7ddf3{% endif %};">
+                    {% if r.active %}Deactivate{% else %}Activate{% endif %}
+                  </button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No issue codes yet. Add one below.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h3 style="font-size:0.95rem;margin:0 0 0.75rem;">Add or update a code</h3>
+  <form method="post"
+        action="{{ url_for('incidents.breakdown_issues') }}">
+    <input type="hidden" name="action" value="save">
+    <div class="field">
+      <label for="code">Code</label>
+      <input type="text" id="code" name="code" required
+             placeholder="e.g. engine, gearbox, electrical">
+      <p class="muted" style="font-size:0.78rem;margin:0.25rem 0 0;">
+        Letters, digits, '-' and '_' only. Saved as lowercase. If the
+        code already exists, its label is updated and it is reactivated.
+      </p>
+    </div>
+    <div class="field">
+      <label for="label">Label</label>
+      <input type="text" id="label" name="label" required
+             placeholder="e.g. Engine failure">
+    </div>
+    <button type="submit">Save</button>
+  </form>
+</div>
+
+{% endblock %}

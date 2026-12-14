@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% from "incidents/_macros.html" import
+     incident_type_badge, severity_badge, tyre_summary,
+     editable_incidents %}
 
 {% block body_class %}{% if not loading and computed.history %}wide{% endif %}{% endblock %}
 
@@ -34,19 +37,13 @@
 
   {% else %}
     {% set c = computed %}
+    {% set can_edit_check = ('' | can_edit_incidents) %}
     {% set cur = c.stops %}
     {% set ev  = c.events %}
     {% set h   = c.history %}
     {% set y   = c.yard %}
     {% set m   = manual or {} %}
 
-    {# ------------------------------------------------------------------
-       Driver resolution.
-       Prefer the values the route passed in (resolved_driver_id /
-       resolved_driver_name). Fall back to `computed.driver_id` and
-       `computed.driver_name` — `compute_report()` now overwrites the
-       blank Tracksolid name with the resolved one before returning.
-       ------------------------------------------------------------------ #}
     {% set display_driver_id   = resolved_driver_id
                                  or (computed.driver_id if computed else None)
                                  or m.driver_id %}
@@ -150,9 +147,7 @@
     <div class="card">
       <div class="tabs" role="tablist">
         <button type="button" class="tab active" data-tab="summary" role="tab">Summary</button>
-        <button type="button" class="tab" data-tab="trips" role="tab">
-          Trip
-        </button>
+        <button type="button" class="tab" data-tab="trips" role="tab">Trip</button>
         <button type="button" class="tab" data-tab="stops" role="tab">
           Stops &amp; Rests ({{ cur.count }} / {{ cur.rest_break_count or 0 }})
         </button>
@@ -162,7 +157,7 @@
       </div>
 
       <div class="tab-panel" data-panel="summary">
-                {% if h %}
+        {% if h %}
           <div class="summary-section" style="margin-bottom: 1rem;">
             <h3 style="margin: 0;">
               Previous 3 months
@@ -177,8 +172,6 @@
         {% endif %}
 
         <div class="summary-grid">
-
-          {# ---------- Row 1: Yard Operations ---------- #}
           <div class="summary-col {% if not h %}summary-col-wide{% endif %}">
             <div class="summary-section">
               <h3>
@@ -193,12 +186,7 @@
 
               {% if y and y.visit %}
                 <table class="preview-table">
-                  <thead>
-                    <tr>
-                      <th>Station</th>
-                      <th>Duration</th>
-                    </tr>
-                  </thead>
+                  <thead><tr><th>Station</th><th>Duration</th></tr></thead>
                   <tbody>
                     <tr>
                       <td><strong>Total Yard Time</strong></td>
@@ -213,10 +201,7 @@
                       ('waiting',     'Time at Waiting (Dispatch)'),
                     ] %}
                       {% set op = y.operations[key] %}
-                      <tr>
-                        <td>{{ label }}</td>
-                        <td>{{ op.total_seconds | fmt_duration }}</td>
-                      </tr>
+                      <tr><td>{{ label }}</td><td>{{ op.total_seconds | fmt_duration }}</td></tr>
                     {% endfor %}
                   </tbody>
                 </table>
@@ -230,19 +215,9 @@
             <div class="summary-col">
               {% if h.yard %}
                 <div class="summary-section">
-                  <h3>
-                    Yard Operations
-                    <span class="summary-col-head">3-month avg</span>
-                  </h3>
+                  <h3>Yard Operations <span class="summary-col-head">3-month avg</span></h3>
                   <table class="preview-table">
-                    <thead>
-                      <tr>
-                        <th>Station</th>
-                        <th>Average</th>
-                        <th>Longest</th>
-                        <th>Shortest</th>
-                      </tr>
-                    </thead>
+                    <thead><tr><th>Station</th><th>Average</th><th>Longest</th><th>Shortest</th></tr></thead>
                     <tbody>
                       <tr>
                         <td><strong>Total Yard Time</strong></td>
@@ -278,35 +253,17 @@
             </div>
           {% endif %}
 
-          {# ---------- Row 2: Rest and Breaks ---------- #}
           <div class="summary-col {% if not h %}summary-col-wide{% endif %}">
             <div class="summary-section">
               <h3>Rest and Breaks</h3>
               <table class="preview-table">
-                <thead>
-                  <tr><th>Metric</th><th>Value</th></tr>
-                </thead>
+                <thead><tr><th>Metric</th><th>Value</th></tr></thead>
                 <tbody>
-                  <tr>
-                    <td>Duration of mandatory rest break (&ge; 2 hrs)</td>
-                    <td>{{ cur.rest_break_seconds | fmt_duration }}</td>
-                  </tr>
-                  <tr>
-                    <td>Number of mandatory rest breaks</td>
-                    <td>{{ cur.rest_break_count or 0 }}</td>
-                  </tr>
-                  <tr>
-                    <td>Longest rest break</td>
-                    <td>{{ cur.rest_break_longest_s | fmt_duration }}</td>
-                  </tr>
-                  <tr>
-                    <td>Number of stops exceeding 5 mins</td>
-                    <td>{{ cur.count }}</td>
-                  </tr>
-                  <tr>
-                    <td>Duration of stops exceeding 5 mins</td>
-                    <td>{{ cur.total_seconds | fmt_duration }}</td>
-                  </tr>
+                  <tr><td>Duration of mandatory rest break (&ge; 2 hrs)</td><td>{{ cur.rest_break_seconds | fmt_duration }}</td></tr>
+                  <tr><td>Number of mandatory rest breaks</td><td>{{ cur.rest_break_count or 0 }}</td></tr>
+                  <tr><td>Longest rest break</td><td>{{ cur.rest_break_longest_s | fmt_duration }}</td></tr>
+                  <tr><td>Number of stops exceeding 5 mins</td><td>{{ cur.count }}</td></tr>
+                  <tr><td>Duration of stops exceeding 5 mins</td><td>{{ cur.total_seconds | fmt_duration }}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -315,19 +272,9 @@
           {% if h %}
             <div class="summary-col">
               <div class="summary-section">
-                <h3>
-                  Rest and Breaks
-                  <span class="summary-col-head">3-month avg</span>
-                </h3>
+                <h3>Rest and Breaks <span class="summary-col-head">3-month avg</span></h3>
                 <table class="preview-table">
-                  <thead>
-                    <tr>
-                      <th>Metric</th>
-                      <th>Average per trip</th>
-                      <th>Longest</th>
-                      <th>Shortest</th>
-                    </tr>
-                  </thead>
+                  <thead><tr><th>Metric</th><th>Average per trip</th><th>Longest</th><th>Shortest</th></tr></thead>
                   <tbody>
                     <tr>
                       <td>Duration of mandatory rest break</td>
@@ -353,45 +300,18 @@
             </div>
           {% endif %}
 
-          {# ---------- Row 3: Driver Behaviour ---------- #}
           <div class="summary-col {% if not h %}summary-col-wide{% endif %}">
             <div class="summary-section">
               <h3>Driver Behaviour</h3>
               <table class="preview-table">
-                <thead>
-                  <tr><th>Event</th><th>Count</th><th>Max speed (kph)</th></tr>
-                </thead>
+                <thead><tr><th>Event</th><th>Count</th><th>Max speed (kph)</th></tr></thead>
                 <tbody>
-                  <tr>
-                    <td>Hard braking</td>
-                    <td>{{ ev_count('hard_braking') }}</td>
-                    <td>{{ ev_max_speed('hard_braking') }}</td>
-                  </tr>
-                  <tr>
-                    <td>Hard acceleration</td>
-                    <td>{{ ev_count('hard_acceleration') }}</td>
-                    <td>{{ ev_max_speed('hard_acceleration') }}</td>
-                  </tr>
-                  <tr>
-                    <td>Hard cornering</td>
-                    <td>{{ ev_count('hard_cornering') }}</td>
-                    <td>{{ ev_max_speed('hard_cornering') }}</td>
-                  </tr>
-                  <tr>
-                    <td>Speeding &lt;10 kph over</td>
-                    <td>{{ ev_count('speeding_10') }}</td>
-                    <td>{{ ev_max_speed('speeding_10') }}</td>
-                  </tr>
-                  <tr>
-                    <td>Speeding &lt;20 kph over</td>
-                    <td>{{ ev_count('speeding_20') }}</td>
-                    <td>{{ ev_max_speed('speeding_20') }}</td>
-                  </tr>
-                  <tr>
-                    <td>Speeding &gt;20 kph over</td>
-                    <td>{{ ev_count('speeding_over_20') }}</td>
-                    <td>{{ ev_max_speed('speeding_over_20') }}</td>
-                  </tr>
+                  <tr><td>Hard braking</td><td>{{ ev_count('hard_braking') }}</td><td>{{ ev_max_speed('hard_braking') }}</td></tr>
+                  <tr><td>Hard acceleration</td><td>{{ ev_count('hard_acceleration') }}</td><td>{{ ev_max_speed('hard_acceleration') }}</td></tr>
+                  <tr><td>Hard cornering</td><td>{{ ev_count('hard_cornering') }}</td><td>{{ ev_max_speed('hard_cornering') }}</td></tr>
+                  <tr><td>Speeding &lt;10 kph over</td><td>{{ ev_count('speeding_10') }}</td><td>{{ ev_max_speed('speeding_10') }}</td></tr>
+                  <tr><td>Speeding &lt;20 kph over</td><td>{{ ev_count('speeding_20') }}</td><td>{{ ev_max_speed('speeding_20') }}</td></tr>
+                  <tr><td>Speeding &gt;20 kph over</td><td>{{ ev_count('speeding_over_20') }}</td><td>{{ ev_max_speed('speeding_over_20') }}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -400,71 +320,30 @@
           {% if h %}
             <div class="summary-col">
               <div class="summary-section">
-                <h3>
-                  Driver Behaviour
-                  <span class="summary-col-head">3-month avg</span>
-                </h3>
+                <h3>Driver Behaviour <span class="summary-col-head">3-month avg</span></h3>
                 <table class="preview-table">
-                  <thead>
-                    <tr>
-                      <th>Event</th>
-                      <th>Total events</th>
-                      <th>Max speed (kph)</th>
-                      <th>Avg max (kph)</th>
-                    </tr>
-                  </thead>
+                  <thead><tr><th>Event</th><th>Total events</th><th>Max speed (kph)</th><th>Avg max (kph)</th></tr></thead>
                   <tbody>
-                    <tr>
-                      <td>Hard braking</td>
-                      <td>{{ hist_behav('hard_braking', 'total_events') }}</td>
-                      <td>{{ hist_behav('hard_braking', 'max_speed') }}</td>
-                      <td>{{ hist_behav('hard_braking', 'avg_max_speed') }}</td>
-                    </tr>
-                    <tr>
-                      <td>Hard acceleration</td>
-                      <td>{{ hist_behav('hard_acceleration', 'total_events') }}</td>
-                      <td>{{ hist_behav('hard_acceleration', 'max_speed') }}</td>
-                      <td>{{ hist_behav('hard_acceleration', 'avg_max_speed') }}</td>
-                    </tr>
-                    <tr>
-                      <td>Hard cornering</td>
-                      <td>{{ hist_behav('hard_cornering', 'total_events') }}</td>
-                      <td>{{ hist_behav('hard_cornering', 'max_speed') }}</td>
-                      <td>{{ hist_behav('hard_cornering', 'avg_max_speed') }}</td>
-                    </tr>
-                    <tr>
-                      <td>Speeding &lt;10 kph over</td>
-                      <td>{{ hist_behav('speeding_10', 'total_events') }}</td>
-                      <td>{{ hist_behav('speeding_10', 'max_speed') }}</td>
-                      <td>{{ hist_behav('speeding_10', 'avg_max_speed') }}</td>
-                    </tr>
-                    <tr>
-                      <td>Speeding &lt;20 kph over</td>
-                      <td>{{ hist_behav('speeding_20', 'total_events') }}</td>
-                      <td>{{ hist_behav('speeding_20', 'max_speed') }}</td>
-                      <td>{{ hist_behav('speeding_20', 'avg_max_speed') }}</td>
-                    </tr>
-                    <tr>
-                      <td>Speeding &gt;20 kph over</td>
-                      <td>{{ hist_behav('speeding_over_20', 'total_events') }}</td>
-                      <td>{{ hist_behav('speeding_over_20', 'max_speed') }}</td>
-                      <td>{{ hist_behav('speeding_over_20', 'avg_max_speed') }}</td>
-                    </tr>
+                    {% for k in ['hard_braking','hard_acceleration','hard_cornering','speeding_10','speeding_20','speeding_over_20'] %}
+                      <tr>
+                        <td>{{ k|replace('_',' ')|capitalize }}</td>
+                        <td>{{ hist_behav(k, 'total_events') }}</td>
+                        <td>{{ hist_behav(k, 'max_speed') }}</td>
+                        <td>{{ hist_behav(k, 'avg_max_speed') }}</td>
+                      </tr>
+                    {% endfor %}
                   </tbody>
                 </table>
               </div>
             </div>
           {% endif %}
-
         </div>
       </div>
 
       <div class="tab-panel" data-panel="trips" hidden>
         {% if c.trips %}
           <table class="preview-table">
-            <thead>
-              <tr><th>#</th><th>Start</th><th>End</th><th>Duration</th></tr>
-            </thead>
+            <thead><tr><th>#</th><th>Start</th><th>End</th><th>Duration</th></tr></thead>
             <tbody>
               {% for t in c.trips %}
                 <tr>
@@ -480,20 +359,14 @@
           <p class="muted">No trips detected in this window.</p>
         {% endif %}
       </div>
-            <div class="tab-panel" data-panel="stops" hidden>
+
+      <div class="tab-panel" data-panel="stops" hidden>
         <h3>Mandatory Rest Breaks &ge; 2 hrs ({{ cur.rest_break_count or 0 }})</h3>
         {% if cur.rest_intervals %}
           <div class="table-scroll">
             <table class="preview-table">
               <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Start</th>
-                  <th>End</th>
-                  <th>Duration</th>
-                  <th>Address</th>
-                  <th></th>
-                </tr>
+                <tr><th>#</th><th>Start</th><th>End</th><th>Duration</th><th>Address</th><th></th></tr>
               </thead>
               <tbody>
                 {% for r in cur.rest_intervals %}
@@ -509,9 +382,7 @@
                                 data-lat="{{ r.lat }}" data-lng="{{ r.lng }}"
                                 data-label="Rest break"
                                 data-time="{{ r.start.strftime('%Y-%m-%d %H:%M:%S') }}"
-                                data-kind="rest">
-                          Map
-                        </button>
+                                data-kind="rest">Map</button>
                       {% endif %}
                     </td>
                   </tr>
@@ -528,14 +399,7 @@
           <div class="table-scroll">
             <table class="preview-table">
               <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Start</th>
-                  <th>End</th>
-                  <th>Duration</th>
-                  <th>Address</th>
-                  <th></th>
-                </tr>
+                <tr><th>#</th><th>Start</th><th>End</th><th>Duration</th><th>Address</th><th></th></tr>
               </thead>
               <tbody>
                 {% for s in cur.intervals %}
@@ -551,9 +415,7 @@
                                 data-lat="{{ s.lat }}" data-lng="{{ s.lng }}"
                                 data-label="Stop"
                                 data-time="{{ s.start.strftime('%Y-%m-%d %H:%M:%S') }}"
-                                data-kind="stop">
-                          Map
-                        </button>
+                                data-kind="stop">Map</button>
                       {% endif %}
                     </td>
                   </tr>
@@ -570,13 +432,7 @@
         {% if ev.events %}
           <table class="preview-table">
             <thead>
-              <tr>
-                <th>#</th>
-                <th>Time</th>
-                <th>Type</th>
-                <th>Speed (kph)</th>
-                <th></th>
-              </tr>
+              <tr><th>#</th><th>Time</th><th>Type</th><th>Speed (kph)</th><th></th></tr>
             </thead>
             <tbody>
               {% for e in ev.events %}
@@ -591,9 +447,7 @@
                               data-lat="{{ e.lat }}" data-lng="{{ e.lng }}"
                               data-label="{{ e.type }}"
                               data-time="{{ e.time }}"
-                              data-kind="{{ e.kind }}">
-                        Map
-                      </button>
+                              data-kind="{{ e.kind }}">Map</button>
                     {% else %}
                       <span class="muted" style="font-size:0.75rem;" title="No coordinates in this alarm">no fix</span>
                     {% endif %}
@@ -609,12 +463,11 @@
     </div>
 
     {# ==================================================================
-       Optional report details — now BELOW the tabs so the user sees all
-       the computed data first, then fills in the manual/signature fields.
+       Report details — where the incidents live now.
        ================================================================== #}
     {% if view_mode %}
       <div class="card">
-        <details open>
+        <details>
           <summary style="cursor: pointer; font-size: 1rem; font-weight: 500; padding: 0.25rem 0;">
             Report details — editing trip {{ current_index + 1 }} of {{ reports | length }}
             ({{ c.truck_id }}{% if display_driver_name %} · {{ display_driver_name }}{% endif %})
@@ -634,23 +487,15 @@
             <input type="hidden" name="trip_index" value="{{ current_index }}">
             <div class="field">
               <label for="meta_driver_id">Driver's Name</label>
-
               {% if driver_locked %}
-                {# Non-admin: read-only, always shows the resolved name. #}
                 <input type="text" id="meta_driver_id_display"
                        value="{{ display_driver_name or '—' }}"
                        readonly
                        style="background:#f5f7fa; color:#555; cursor:not-allowed;">
-                <p class="muted" style="font-size:0.78rem; margin:0.25rem 0 0;">
-                  Driver is set automatically from the truck's assignment at
-                  the trip's start. Only admins can override it.
-                </p>
               {% else %}
-                {# Admin: pick from the driver list, not free text. #}
                 <select name="meta_driver_id" id="meta_driver_id">
                   <option value="">({{ display_driver_name or 'Unknown' }})</option>
                   {% for d in driver_choices %}
-                    {# Ensure we use d.id if d.driver_id doesn't exist to prevent empty values #}
                     {% set val = d.driver_id or d.id %}
                     <option value="{{ val }}"
                             {% if val == display_driver_id %}selected{% endif %}>
@@ -658,11 +503,6 @@
                     </option>
                   {% endfor %}
                 </select>
-                <p class="muted" style="font-size:0.78rem; margin:0.25rem 0 0;">
-                  Selecting a driver here overrides the automatic assignment
-                  for <strong>this report only</strong>. Leaving it blank
-                  keeps the auto-resolved driver.
-                </p>
               {% endif %}
             </div>
             <div class="field">
@@ -671,30 +511,76 @@
                      value="{{ m.waybill_no or '' }}"
                      placeholder="e.g. HLG-123456789">
             </div>
-            <div class="field">
-              <label for="meta_out_of_fuel">Out of fuel event</label>
-              <input type="text" id="meta_out_of_fuel" name="meta_out_of_fuel"
-                     value="{{ m.out_of_fuel or '' }}"
-                     placeholder="e.g. 0, 1, None">
-            </div>
-            <div class="field">
-              <label for="meta_accidents">Accidents</label>
-              <input type="text" id="meta_accidents" name="meta_accidents"
-                     value="{{ m.accidents or '' }}"
-                     placeholder="e.g. 0, 1, None">
-            </div>
-            <div class="field">
-              <label for="meta_tyres">Tyres damaged</label>
-              <input type="text" id="meta_tyres" name="meta_tyres"
-                     value="{{ m.tyres_damaged or '' }}"
-                     placeholder="e.g. 0, 1, None">
-            </div>
-            <div class="field">
-              <label for="meta_breakdown">Breakdown</label>
-              <input type="text" id="meta_breakdown" name="meta_breakdown"
-                     value="{{ m.breakdown or '' }}"
-                     placeholder="e.g. 0, 1, None">
-            </div>
+
+            {% set structured_count = (c.incidents if c.incidents is defined else [])|length %}
+            {% if structured_count > 0 %}
+              {% set action_urls = {} %}
+              {% if can_edit_check %}
+                {% if view_mode and report_id %}
+                  {% for inc in c.incidents %}
+                    {% set _ = action_urls.update({
+                         inc.id: url_for('report_edit_incident',
+                                         report_id=report_id,
+                                         incident_id=inc.id) }) %}
+                  {% endfor %}
+                {% endif %}
+              {% endif %}
+              <div class="field">
+                <label>Incidents ({{ structured_count }})</label>
+                <div style="border:1px solid #e2e6ea;border-radius:6px;
+                            padding:0.7rem;background:#fbfcfd;">
+                  {{ editable_incidents(
+                       c.incidents,
+                       incident_types=['accident','breakdown','out_of_fuel','tyres_damaged'],
+                       severities=['minor','major'],
+                       tyre_layout=tyre_layout,
+                       tyre_damages=['blast','puncture','worn'],
+                       quantity_max=10,
+                       breakdown_issues=incident_breakdown_issues,
+                       locations=incident_locations,
+                       action_urls=action_urls) }}
+                </div>
+              </div>
+            {% else %}
+              {# No structured incidents — offer the same UI as the
+                 Incidents tab. #}
+              <div class="field" style="background:#f5f7fa;border:1px dashed #c7ddf3;
+                                        border-radius:6px;padding:0.7rem 0.9rem;">
+                <p class="muted" style="margin:0 0 0.5rem;font-size:0.85rem;">
+                  No structured incident logged for this trip. Log one
+                  on the Incidents tab — it will show up here after saving.
+                </p>
+                <a class="btn-download"
+                   href="{{ url_for('incidents.report') }}"
+                   style="background:#1e5f9e;text-decoration:none;">
+                  + Add incident
+                </a>
+              </div>
+              <div class="field">
+                <label for="meta_out_of_fuel">Out of fuel event</label>
+                <input type="text" id="meta_out_of_fuel" name="meta_out_of_fuel"
+                       value="{{ m.out_of_fuel or '' }}"
+                       placeholder="e.g. 0, 1, None">
+              </div>
+              <div class="field">
+                <label for="meta_accidents">Accidents</label>
+                <input type="text" id="meta_accidents" name="meta_accidents"
+                       value="{{ m.accidents or '' }}"
+                       placeholder="e.g. 0, 1, None">
+              </div>
+              <div class="field">
+                <label for="meta_tyres">Tyres damaged</label>
+                <input type="text" id="meta_tyres" name="meta_tyres"
+                       value="{{ m.tyres_damaged or '' }}"
+                       placeholder="e.g. 0, 1, None">
+              </div>
+              <div class="field">
+                <label for="meta_breakdown">Breakdown</label>
+                <input type="text" id="meta_breakdown" name="meta_breakdown"
+                       value="{{ m.breakdown or '' }}"
+                       placeholder="e.g. 0, 1, None">
+              </div>
+            {% endif %}
 
             <div class="field">
               <label for="meta_comments">Comments</label>
@@ -705,66 +591,6 @@
               <label for="meta_maintenance_issues">Maintenance</label>
               <textarea id="meta_maintenance_issues" name="meta_maintenance_issues" rows="3"
                         placeholder="Mechanical issues, maintenance notes…">{{ m.maintenance_issues or '' }}</textarea>
-            </div>
-
-            <div class="field signature-field">
-              <label>Driver's Signature</label>
-              {% if m.signature %}
-                <div style="margin: 0.25rem 0 0.6rem; font-size: 0.82rem; color: #666;">
-                  Current signature:
-                  {% if m.signature_kind == 'image' and m.signature.startswith('data:image/') %}
-                    <div style="margin-top: 0.4rem; background: #fff; border: 1px solid #d7dbe0; border-radius: 4px; padding: 0.25rem; display: inline-block;">
-                      <img src="{{ m.signature }}" alt="signature"
-                           style="display: block; max-width: 220px; max-height: 70px;">
-                    </div>
-                  {% else %}
-                    <span style="font-family: 'Brush Script MT', cursive; font-size: 1.4rem; color: #1e5f9e;">
-                      {{ m.signature }}
-                    </span>
-                  {% endif %}
-                </div>
-              {% endif %}
-              <div class="signature-pad" data-sig-pad="driver">
-                <canvas class="sig-canvas" width="640" height="160"></canvas>
-                <button type="button" class="signature-clear" data-sig-clear>Clear</button>
-              </div>
-              <input type="hidden" name="meta_signature" id="meta_signature">
-              <input type="hidden" name="meta_signature_kind" id="meta_signature_kind"
-                     value="image">
-              <p class="muted" style="font-size: 0.78rem; margin: 0.35rem 0 0;">
-                Draw with mouse, stylus, or finger. Leave blank to keep the
-                existing signature (or none).
-              </p>
-            </div>
-
-            <div class="field signature-field">
-              <label>Officer's Signature</label>
-              {% if m.officer_signature %}
-                <div style="margin: 0.25rem 0 0.6rem; font-size: 0.82rem; color: #666;">
-                  Current signature:
-                  {% if m.officer_signature_kind == 'image' and m.officer_signature.startswith('data:image/') %}
-                    <div style="margin-top: 0.4rem; background: #fff; border: 1px solid #d7dbe0; border-radius: 4px; padding: 0.25rem; display: inline-block;">
-                      <img src="{{ m.officer_signature }}" alt="officer signature"
-                           style="display: block; max-width: 220px; max-height: 70px;">
-                    </div>
-                  {% else %}
-                    <span style="font-family: 'Brush Script MT', cursive; font-size: 1.4rem; color: #1e5f9e;">
-                      {{ m.officer_signature }}
-                    </span>
-                  {% endif %}
-                </div>
-              {% endif %}
-              <div class="signature-pad" data-sig-pad="officer">
-                <canvas class="sig-canvas" width="640" height="160"></canvas>
-                <button type="button" class="signature-clear" data-sig-clear>Clear</button>
-              </div>
-              <input type="hidden" name="meta_officer_signature" id="meta_officer_signature">
-              <input type="hidden" name="meta_officer_signature_kind"
-                     id="meta_officer_signature_kind" value="image">
-              <p class="muted" style="font-size: 0.78rem; margin: 0.35rem 0 0;">
-                Signed by the reviewing officer. Leave blank to keep the
-                existing signature (or none).
-              </p>
             </div>
 
             <button type="submit">
@@ -795,16 +621,11 @@
 
             <div class="field">
               <label for="meta_driver_id_export">Driver's Name</label>
-
               {% if driver_locked %}
                 <input type="text" id="meta_driver_id_export"
                        value="{{ display_driver_name or '—' }}"
                        readonly
                        style="background:#f5f7fa; color:#555; cursor:not-allowed;">
-                <p class="muted" style="font-size:0.78rem; margin:0.25rem 0 0;">
-                  Driver is set automatically from the truck's assignment at
-                  the trip's start. Only admins can override it.
-                </p>
               {% else %}
                 <select id="meta_driver_id_export" name="meta_driver_id">
                   <option value=""> {{ display_driver_name or 'Unknown' }}</option>
@@ -816,10 +637,6 @@
                     </option>
                   {% endfor %}
                 </select>
-                <p class="muted" style="font-size:0.78rem; margin:0.25rem 0 0;">
-                  Selecting a driver here overrides the automatic assignment
-                  for this export only.
-                </p>
               {% endif %}
             </div>
             <div class="field">
@@ -827,26 +644,84 @@
               <input type="text" id="meta_waybill_no" name="meta_waybill_no"
                      placeholder="e.g. HLG-123456789">
             </div>
-            <div class="field">
-              <label for="meta_out_of_fuel">Out of fuel event</label>
-              <input type="text" id="meta_out_of_fuel" name="meta_out_of_fuel"
-                     placeholder="e.g. 0, 1, None">
-            </div>
-            <div class="field">
-              <label for="meta_accidents">Accidents</label>
-              <input type="text" id="meta_accidents" name="meta_accidents"
-                     placeholder="e.g. 0, 1, None">
-            </div>
-            <div class="field">
-              <label for="meta_tyres">Tyres damaged</label>
-              <input type="text" id="meta_tyres" name="meta_tyres"
-                     placeholder="e.g. 0, 1, None">
-            </div>
-            <div class="field">
-              <label for="meta_breakdown">Breakdown</label>
-              <input type="text" id="meta_breakdown" name="meta_breakdown"
-                     placeholder="e.g. 0, 1, None">
-            </div>
+
+            {% set structured_count = (c.incidents if c.incidents is defined else [])|length %}
+            {% if structured_count > 0 %}
+              {% set action_urls = {} %}
+              {% if not view_mode and job_id and item_id %}
+                {% for inc in c.incidents %}
+                  {% set _ = action_urls.update({
+                       inc.id: url_for('preview_job_edit_incident',
+                                       job_id=job_id, item_id=item_id,
+                                       incident_id=inc.id) }) %}
+                {% endfor %}
+              {% elif not view_mode and preview_id %}
+                {% for inc in c.incidents %}
+                  {% set _ = action_urls.update({
+                       inc.id: url_for('preview_edit_incident',
+                                       preview_id=preview_id,
+                                       incident_id=inc.id) }) %}
+                {% endfor %}
+              {% elif view_mode and report_id %}
+                {% for inc in c.incidents %}
+                  {% set _ = action_urls.update({
+                       inc.id: url_for('report_edit_incident',
+                                       report_id=report_id,
+                                       incident_id=inc.id) }) %}
+                {% endfor %}
+              {% endif %}
+              <div class="field">
+                <label>Incidents ({{ structured_count }})</label>
+                <div style="border:1px solid #e2e6ea;border-radius:6px;
+                            padding:0.7rem;background:#fbfcfd;">
+                  {{ editable_incidents(
+                       c.incidents,
+                       incident_types=['accident','breakdown','out_of_fuel','tyres_damaged'],
+                       severities=['minor','major'],
+                       tyre_layout=tyre_layout,
+                       tyre_damages=['blast','puncture','worn'],
+                       quantity_max=10,
+                       breakdown_issues=incident_breakdown_issues,
+                       locations=incident_locations,
+                       action_urls=action_urls) }}
+                </div>
+              </div>
+            {% else %}
+              {# No structured incidents — offer the same UI as the
+                 Incidents tab. #}
+              <div class="field" style="background:#f5f7fa;border:1px dashed #c7ddf3;
+                                        border-radius:6px;padding:0.7rem 0.9rem;">
+                <p class="muted" style="margin:0 0 0.5rem;font-size:0.85rem;">
+                  No structured incident logged for this trip. Log one
+                  on the Incidents tab — it will show up here after saving.
+                </p>
+                <a class="btn-download"
+                   href="{{ url_for('incidents.report') }}"
+                   style="background:#1e5f9e;text-decoration:none;">
+                  + Add incident
+                </a>
+              </div>
+              <div class="field">
+                <label for="meta_out_of_fuel">Out of fuel event</label>
+                <input type="text" id="meta_out_of_fuel" name="meta_out_of_fuel"
+                       placeholder="e.g. 0, 1, None">
+              </div>
+              <div class="field">
+                <label for="meta_accidents">Accidents</label>
+                <input type="text" id="meta_accidents" name="meta_accidents"
+                       placeholder="e.g. 0, 1, None">
+              </div>
+              <div class="field">
+                <label for="meta_tyres">Tyres damaged</label>
+                <input type="text" id="meta_tyres" name="meta_tyres"
+                       placeholder="e.g. 0, 1, None">
+              </div>
+              <div class="field">
+                <label for="meta_breakdown">Breakdown</label>
+                <input type="text" id="meta_breakdown" name="meta_breakdown"
+                       placeholder="e.g. 0, 1, None">
+              </div>
+            {% endif %}
 
             <div class="field">
               <label for="meta_comments">Comments</label>
@@ -857,35 +732,6 @@
               <label for="meta_maintenance_issues">Maintenance</label>
               <textarea id="meta_maintenance_issues" name="meta_maintenance_issues" rows="3"
                         placeholder="Mechanical issues, maintenance notes…"></textarea>
-            </div>
-
-            <div class="field signature-field">
-              <label>Driver's Signature</label>
-              <div class="signature-pad" data-sig-pad="driver">
-                <canvas class="sig-canvas" width="640" height="160"></canvas>
-                <button type="button" class="signature-clear" data-sig-clear>Clear</button>
-              </div>
-              <input type="hidden" name="meta_signature" id="meta_signature">
-              <input type="hidden" name="meta_signature_kind" id="meta_signature_kind"
-                     value="image">
-              <p class="muted" style="font-size: 0.78rem; margin: 0.35rem 0 0;">
-                Draw with mouse, stylus, or finger. Leave blank to skip.
-              </p>
-            </div>
-
-            <div class="field signature-field">
-              <label>Officer's Signature</label>
-              <div class="signature-pad" data-sig-pad="officer">
-                <canvas class="sig-canvas" width="640" height="160"></canvas>
-                <button type="button" class="signature-clear" data-sig-clear>Clear</button>
-              </div>
-              <input type="hidden" name="meta_officer_signature"
-                     id="meta_officer_signature">
-              <input type="hidden" name="meta_officer_signature_kind"
-                     id="meta_officer_signature_kind" value="image">
-              <p class="muted" style="font-size: 0.78rem; margin: 0.35rem 0 0;">
-                Signed by the reviewing officer. Leave blank to skip.
-              </p>
             </div>
 
             <button type="submit">Export this trip</button>
@@ -930,15 +776,14 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <style>
-    /* ---- Summary tab: current-trip | 3-month side-by-side ---- */
+    [hidden] { display: none !important; }
+
     .summary-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 1rem;
       align-items: start;
     }
-    /* When body.wide is not present, the container is 780px.
-       Stack the summary grid to a single column so it fills that width nicely. */
     body:not(.wide) .summary-grid {
       grid-template-columns: 1fr;
     }
@@ -958,10 +803,9 @@
       margin-left: 0.4rem;
       vertical-align: middle;
     }
-      .summary-empty { background: #fafbfc; }
-    
-      .summary-section .preview-table th:not(:first-child),
-      .summary-section .preview-table td:not(:first-child) {
+    .summary-empty { background: #fafbfc; }
+    .summary-section .preview-table th:not(:first-child),
+    .summary-section .preview-table td:not(:first-child) {
       text-align: right;
     }
 
@@ -1015,62 +859,30 @@
       border-bottom: 1px solid #e2e6ea;
       background: #f7f9fb;
     }
-    .event-map-title {
-      font-size: 0.95rem;
-      font-weight: 600;
-      color: #1a2027;
-    }
-    .event-map-meta {
-      font-size: 0.8rem;
-      color: #6b7280;
-      margin-top: 0.15rem;
-      font-variant-numeric: tabular-nums;
-    }
+    .event-map-title { font-size: 0.95rem; font-weight: 600; color: #1a2027; }
+    .event-map-meta { font-size: 0.8rem; color: #6b7280; margin-top: 0.15rem; font-variant-numeric: tabular-nums; }
     .event-map-close {
-      background: transparent;
-      border: none;
-      font-size: 1.5rem;
-      line-height: 1;
-      color: #6b7280;
-      cursor: pointer;
-      padding: 0 0.25rem;
-      border-radius: 4px;
+      background: transparent; border: none; font-size: 1.5rem; line-height: 1;
+      color: #6b7280; cursor: pointer; padding: 0 0.25rem; border-radius: 4px;
     }
     .event-map-close:hover { background: #e2e6ea; color: #1a2027; }
 
-    .event-map-canvas {
-      flex: 1 1 auto;
-      min-height: 0;
-      background: #dfe6ec;
-    }
+    .event-map-canvas { flex: 1 1 auto; min-height: 0; background: #dfe6ec; }
 
     .event-map-foot {
-      padding: 0.6rem 1rem;
-      border-top: 1px solid #e2e6ea;
-      background: #f7f9fb;
-      display: flex;
-      justify-content: flex-end;
-      gap: 0.5rem;
+      padding: 0.6rem 1rem; border-top: 1px solid #e2e6ea;
+      background: #f7f9fb; display: flex; justify-content: flex-end; gap: 0.5rem;
     }
     .event-map-open {
-      background: #1e5f9e;
-      color: #fff;
-      border: none;
-      border-radius: 6px;
-      padding: 0.5rem 1.1rem;
-      font-size: 0.88rem;
-      font-family: inherit;
-      cursor: pointer;
+      background: #1e5f9e; color: #fff; border: none; border-radius: 6px;
+      padding: 0.5rem 1.1rem; font-size: 0.88rem; font-family: inherit; cursor: pointer;
     }
     .event-map-open:hover { background: #164a7a; }
 
     @media (max-width: 640px) {
       .event-map-modal {
-        width: 100vw;
-        height: 100vh;
-        border-radius: 0;
-        top: 0; left: 0;
-        transform: none;
+        width: 100vw; height: 100vh; border-radius: 0;
+        top: 0; left: 0; transform: none;
       }
     }
   </style>
@@ -1088,25 +900,15 @@
         max-width: 640px;
       }
       .signature-pad .sig-canvas {
-        display: block;
-        width: 100%;
-        height: auto;
-        aspect-ratio: 4 / 1;
-        touch-action: none;
-        cursor: crosshair;
-        border-radius: 6px;
+        display: block; width: 100%; height: auto;
+        aspect-ratio: 4 / 1; touch-action: none;
+        cursor: crosshair; border-radius: 6px;
       }
       .signature-pad .signature-clear {
-        position: absolute;
-        top: 4px;
-        right: 4px;
-        background: rgba(255,255,255,0.9);
-        color: #a02525;
-        border: 1px solid #e2b3b3;
-        border-radius: 4px;
-        font-size: 0.75rem;
-        padding: 2px 8px;
-        cursor: pointer;
+        position: absolute; top: 4px; right: 4px;
+        background: rgba(255,255,255,0.9); color: #a02525;
+        border: 1px solid #e2b3b3; border-radius: 4px;
+        font-size: 0.75rem; padding: 2px 8px; cursor: pointer;
       }
       .signature-pad .signature-clear:hover { background: #fde7e7; }
     </style>
@@ -1122,52 +924,36 @@
           const canvas = padEl.querySelector('.sig-canvas');
           const clearBtn = padEl.querySelector('.signature-clear');
           if (!canvas) return;
-
           const ctx = canvas.getContext('2d');
           let drawing = false;
-
           function reset() {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.strokeStyle = '#1b3a57';
-            ctx.lineWidth = 2.2;
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
+            ctx.strokeStyle = '#1b3a57'; ctx.lineWidth = 2.2;
+            ctx.lineCap = 'round'; ctx.lineJoin = 'round';
             hiddenSig.value = '';
           }
-
           function pos(ev) {
             const r = canvas.getBoundingClientRect();
-            const x = (ev.clientX - r.left) * (canvas.width / r.width);
-            const y = (ev.clientY - r.top)  * (canvas.height / r.height);
-            return { x, y };
+            return { x: (ev.clientX - r.left) * (canvas.width / r.width),
+                     y: (ev.clientY - r.top) * (canvas.height / r.height) };
           }
-
           function snapshot() {
             hiddenSig.value = canvas.toDataURL('image/png');
             if (hiddenKind) hiddenKind.value = 'image';
           }
-
           canvas.addEventListener('pointerdown', (ev) => {
-            ev.preventDefault();
-            canvas.setPointerCapture(ev.pointerId);
-            drawing = true;
-            const p = pos(ev);
-            ctx.beginPath();
-            ctx.moveTo(p.x, p.y);
-            ctx.lineTo(p.x + 0.01, p.y);
-            ctx.stroke();
+            ev.preventDefault(); canvas.setPointerCapture(ev.pointerId);
+            drawing = true; const p = pos(ev);
+            ctx.beginPath(); ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p.x + 0.01, p.y); ctx.stroke();
           });
-
           canvas.addEventListener('pointermove', (ev) => {
             if (!drawing) return;
-            ev.preventDefault();
-            const p = pos(ev);
-            ctx.lineTo(p.x, p.y);
-            ctx.stroke();
+            ev.preventDefault(); const p = pos(ev);
+            ctx.lineTo(p.x, p.y); ctx.stroke();
           });
-
           function endStroke(ev) {
             if (!drawing) return;
             drawing = false;
@@ -1177,16 +963,8 @@
           canvas.addEventListener('pointerup', endStroke);
           canvas.addEventListener('pointerleave', endStroke);
           canvas.addEventListener('pointercancel', endStroke);
-
-          if (clearBtn) {
-            clearBtn.addEventListener('click', () => {
-              reset();
-              canvas.focus();
-            });
-          }
-
+          if (clearBtn) clearBtn.addEventListener('click', () => { reset(); canvas.focus(); });
           reset();
-
           return {
             restore: function (dataUrl) {
               if (!dataUrl || !dataUrl.startsWith('data:image/')) return;
@@ -1201,17 +979,14 @@
             snapshot: snapshot,
           };
         }
-
         const driverPadEl = document.querySelector('[data-sig-pad="driver"]');
         const driverSigHidden = document.getElementById('meta_signature');
         const driverKindHidden = document.getElementById('meta_signature_kind');
         const driverPad = initPad(driverPadEl, driverSigHidden, driverKindHidden);
-
         const officerPadEl = document.querySelector('[data-sig-pad="officer"]');
         const officerSigHidden = document.getElementById('meta_officer_signature');
         const officerKindHidden = document.getElementById('meta_officer_signature_kind');
         const officerPad = initPad(officerPadEl, officerSigHidden, officerKindHidden);
-
         window.__signatureRestoreDriver = driverPad && driverPad.restore;
         window.__signatureRestoreOfficer = officerPad && officerPad.restore;
       })();
@@ -1232,7 +1007,6 @@
       (function () {
         const form = document.getElementById('export-form');
         if (!form) return;
-
         const PREVIEW_KEY = 'trip-preview-meta-' + '{{ preview_id or job_id or "job" }}';
         const CURRENT_TRIP = {{ current_index }};
         const JOB_ID = {{ (job_id or '') | tojson }};
@@ -1242,50 +1016,31 @@
         try { store = JSON.parse(localStorage.getItem(PREVIEW_KEY) || '{}'); }
         catch (e) { store = {}; }
 
-        // Debounced server-save. The localStorage write is instant;
-        // this mirrors it to report_job_items.manual_json so bulk
-        // exports (which run server-side from preview_job.html) can
-        // see the data. Without this, every bulk sheet came out with
-        // blank waybill / signature / stats fields.
-        let saveTimer = null;
-        let saveInFlight = false;
-        let pendingPayload = null;
+        let saveTimer = null, saveInFlight = false, pendingPayload = null;
 
         function flushSave() {
           if (saveInFlight) return;
           if (!pendingPayload) return;
-          if (!JOB_ID || !ITEM_ID) {
-            pendingPayload = null;
-            return;
-          }
+          if (!JOB_ID || !ITEM_ID) { pendingPayload = null; return; }
           const body = JSON.stringify(pendingPayload);
           pendingPayload = null;
           saveInFlight = true;
-          fetch(
-            '/preview/job/' + encodeURIComponent(JOB_ID) +
-            '/items/' + encodeURIComponent(ITEM_ID) + '/manual',
-            {
-              method: 'POST',
+          fetch('/preview/job/' + encodeURIComponent(JOB_ID) +
+                '/items/' + encodeURIComponent(ITEM_ID) + '/manual',
+            { method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: body,
-              credentials: 'same-origin',
-            }
-          ).then(r => {
+              credentials: 'same-origin' })
+          .then(r => {
             saveInFlight = false;
-            if (pendingPayload) {
-              // A change came in while we were saving — flush again.
-              scheduleSave(pendingPayload);
-            }
-            if (!r.ok) {
-              console.warn('manual save failed:', r.status);
-            }
+            if (pendingPayload) scheduleSave(pendingPayload);
+            if (!r.ok) console.warn('manual save failed:', r.status);
           }).catch(e => {
             saveInFlight = false;
             console.warn('manual save failed:', e);
             if (pendingPayload) scheduleSave(pendingPayload);
           });
         }
-
         function scheduleSave(payload) {
           pendingPayload = payload;
           clearTimeout(saveTimer);
@@ -1305,18 +1060,14 @@
             const kind = document.getElementById('meta_signature_kind');
             if (hidden) hidden.value = saved.meta_signature;
             if (kind) kind.value = saved.meta_signature_kind || 'image';
-            if (window.__signatureRestoreDriver) {
-              window.__signatureRestoreDriver(saved.meta_signature);
-            }
+            if (window.__signatureRestoreDriver) window.__signatureRestoreDriver(saved.meta_signature);
           }
           if (saved.meta_officer_signature) {
             const hidden = document.getElementById('meta_officer_signature');
             const kind = document.getElementById('meta_officer_signature_kind');
             if (hidden) hidden.value = saved.meta_officer_signature;
             if (kind) kind.value = saved.meta_officer_signature_kind || 'image';
-            if (window.__signatureRestoreOfficer) {
-              window.__signatureRestoreOfficer(saved.meta_officer_signature);
-            }
+            if (window.__signatureRestoreOfficer) window.__signatureRestoreOfficer(saved.meta_officer_signature);
           }
         })();
 
@@ -1328,7 +1079,6 @@
           clearTimeout(indicatorTimer);
           indicatorTimer = setTimeout(function () { el.textContent = ''; }, 1800);
         }
-
         function saveCurrent() {
           const data = {};
           form.querySelectorAll('input[name^="meta_"], textarea[name^="meta_"]').forEach(function (input) {
@@ -1338,30 +1088,21 @@
           try { localStorage.setItem(PREVIEW_KEY, JSON.stringify(store)); }
           catch (e) { console.warn('Could not save trip metadata:', e); }
           flashSaved();
-
-          // Also mirror to the server so bulk exports can see it.
-          // Strip the "meta_" prefix so the server's allowed-key
-          // list matches _collect_manual_from_form()'s keys.
           const serverPayload = {};
           for (const k in data) {
-            if (k.indexOf('meta_') === 0) {
-              serverPayload[k.slice(5)] = data[k];
-            }
+            if (k.indexOf('meta_') === 0) serverPayload[k.slice(5)] = data[k];
           }
           scheduleSave(serverPayload);
         }
         window.__saveCurrentTripMeta = saveCurrent;
-
         form.querySelectorAll('input[name^="meta_"], textarea[name^="meta_"]').forEach(function (input) {
           input.addEventListener('input', saveCurrent);
           input.addEventListener('change', saveCurrent);
         });
-
         const driverCanvas = document.querySelector('[data-sig-pad="driver"] .sig-canvas');
         if (driverCanvas) driverCanvas.addEventListener('pointerup', saveCurrent);
         const officerCanvas = document.querySelector('[data-sig-pad="officer"] .sig-canvas');
         if (officerCanvas) officerCanvas.addEventListener('pointerup', saveCurrent);
-
         form.querySelectorAll('[data-sig-clear]').forEach(function (b) {
           b.addEventListener('click', saveCurrent);
         });
@@ -1377,71 +1118,50 @@
         const closeBtn = document.getElementById('event-map-close');
         const openBtn  = document.getElementById('event-map-open');
         if (!backdrop || !modal || !canvasEl) return;
-
-        let map = null;
-        let marker = null;
+        let map = null, marker = null;
         let current = { lat: null, lng: null, label: '', time: '', kind: '' };
-
         function googleSatLayer() {
           return L.tileLayer(
             'https://{s}.google.com/vt/lyrs=s,h&x={x}&y={y}&z={z}&hl=en',
-            {
-              maxZoom: 21,
+            { maxZoom: 21,
               subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
-              attribution: '&copy; Google',
-            }
-          );
+              attribution: '&copy; Google' });
         }
-
         function ensureMap() {
           if (map) return map;
           map = L.map(canvasEl, { zoomControl: true, attributionControl: true });
           googleSatLayer().addTo(map);
           return map;
         }
-
         function setPin(lat, lng) {
           const m = ensureMap();
-          if (marker) {
-            marker.setLatLng([lat, lng]);
-          } else {
-            marker = L.marker([lat, lng], { draggable: false }).addTo(m);
-          }
+          if (marker) marker.setLatLng([lat, lng]);
+          else marker = L.marker([lat, lng], { draggable: false }).addTo(m);
           m.setView([lat, lng], 16, { animate: false });
           setTimeout(function () { m.invalidateSize(); }, 80);
         }
-
         function openFor(lat, lng, label, time, kind) {
-          current = { lat: lat, lng: lng, label: label, time: time, kind: kind };
+          current = { lat, lng, label, time, kind };
           titleEl.textContent = label || 'Event location';
           const bits = [];
           if (time) bits.push(time);
           bits.push(lat.toFixed(6) + ', ' + lng.toFixed(6));
           metaEl.textContent = bits.join(' · ');
-
-          backdrop.hidden = false;
-          modal.hidden = false;
-          setPin(lat, lng);
-          closeBtn.focus();
+          backdrop.hidden = false; modal.hidden = false;
+          setPin(lat, lng); closeBtn.focus();
         }
-
         function close() {
-          modal.hidden = true;
-          backdrop.hidden = true;
+          modal.hidden = true; backdrop.hidden = true;
           current = { lat: null, lng: null, label: '', time: '', kind: '' };
           if (marker) { map.removeLayer(marker); marker = null; }
         }
-
         function openInNewPage() {
           if (current.lat == null || current.lng == null) return;
-          const lat = current.lat;
-          const lng = current.lng;
-          const url =
-            'https://www.google.com/maps/@' + lat + ',' + lng + ',17z/data=!3m1!1e3'
-            + '?q=' + encodeURIComponent(lat + ',' + lng);
+          const lat = current.lat, lng = current.lng;
+          const url = 'https://www.google.com/maps/@' + lat + ',' + lng +
+                      ',17z/data=!3m1!1e3?q=' + encodeURIComponent(lat + ',' + lng);
           window.open(url, '_blank', 'noopener');
         }
-
         document.addEventListener('click', function (ev) {
           const btn = ev.target.closest('.event-map-btn');
           if (!btn) return;
@@ -1452,14 +1172,322 @@
           openFor(lat, lng, btn.dataset.label || '', btn.dataset.time || '',
                   btn.dataset.kind || '');
         });
-
         closeBtn.addEventListener('click', close);
         backdrop.addEventListener('click', close);
         openBtn.addEventListener('click', openInNewPage);
-
         document.addEventListener('keydown', function (ev) {
           if (ev.key === 'Escape' && !modal.hidden) close();
         });
+      })();
+
+      // -------- Incidents: toggle by incident id ----------------------
+      // Uses inline `display` only — no `hidden` attribute on the form,
+      // so there is nothing for a UA stylesheet or a parent flex/grid
+      // context to fight. The macro renders the form with
+      // `display:none !important`; we open it with a same-priority
+      // inline `display:block !important`, and close it back to
+      // `display:none !important`.
+      window.toggleIncidentEdit = function (incidentId) {
+        var formEl = document.getElementById('inc-form-' + incidentId);
+        var readEl = document.getElementById('inc-read-' + incidentId);
+        if (!formEl || !readEl) {
+          console.warn('toggleIncidentEdit: missing element for', incidentId);
+          return;
+        }
+        var isOpen = formEl.getAttribute('data-open') === '1';
+        if (isOpen) {
+          formEl.removeAttribute('data-open');
+          formEl.style.setProperty('display', 'none', 'important');
+          readEl.style.removeProperty('display');
+        } else {
+          formEl.setAttribute('data-open', '1');
+          formEl.style.setProperty('display', 'block', 'important');
+          readEl.style.setProperty('display', 'none', 'important');
+          bindPickersIn(formEl);
+          formEl.dataset.justOpened = '1';
+          setTimeout(function () { delete formEl.dataset.justOpened; }, 500);
+        }
+        document
+          .querySelectorAll('.incident-toggle-btn[data-incident-id="' + incidentId + '"]')
+          .forEach(function (b) { b.textContent = isOpen ? 'Edit' : 'Close'; });
+      };
+
+      document.addEventListener('click', function (ev) {
+        var btn = ev.target.closest && ev.target.closest('.incident-toggle-btn');
+        if (!btn) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        window.toggleIncidentEdit(btn.getAttribute('data-incident-id'));
+      });
+
+      // "Add another breakdown" button — redirects to the report page
+      // pre-scoped to the same assignment, with the current path as
+      // return_to. This lets the user add a second incident without
+      // breaking the one-row-per-incident model.
+      document.addEventListener('click', function (ev) {
+        var btn = ev.target.closest && ev.target.closest('.incident-add-another-btn');
+        if (!btn) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        var assignmentId = btn.getAttribute('data-assignment-id') || '';
+        var itype        = btn.getAttribute('data-incident-type') || '';
+        var returnTo     = window.location.pathname + window.location.search;
+        var url = '/incidents/report?'
+                + 'assignment_id=' + encodeURIComponent(assignmentId)
+                + '&incident_type_hint=' + encodeURIComponent(itype)
+                + '&return_to=' + encodeURIComponent(returnTo);
+        window.location.href = url;
+      });
+
+            function bindPickersIn(root) {
+        if (!root) return;
+
+        root.querySelectorAll('.tyre-picker').forEach(function (picker) {
+          if (picker.dataset.bound === '1') return;
+          picker.dataset.bound = '1';
+          var defaultsDamage = picker.querySelector('.tyre-default-damage');
+          picker.querySelectorAll('.tyre-cell').forEach(function (cell) {
+            var wrap = cell.parentElement;
+            var posInput    = wrap.querySelector('.tyre-input-pos');
+            var sideInput   = wrap.querySelector('.tyre-input-side');
+            var damageInput = wrap.querySelector('.tyre-input-damage');
+            if (!posInput || !sideInput || !damageInput) return;
+            cell.addEventListener('click', function () {
+              if (posInput.value) {
+                posInput.value = ''; sideInput.value = ''; damageInput.value = '';
+                cell.classList.remove('selected');
+                cell.style.background  = '#fff';
+                cell.style.color       = '#1a2027';
+                cell.style.borderColor = '#d7dbe0';
+                cell.querySelector('.tyre-cell-detail').textContent = cell.dataset.side;
+              } else {
+                // Side comes from the cell's own data-side attribute.
+                var side   = cell.dataset.side || 'outer';
+                var damage = (defaultsDamage && defaultsDamage.value) || 'puncture';
+                posInput.value = cell.dataset.pos;
+                sideInput.value = side;
+                damageInput.value = damage;
+                cell.classList.add('selected');
+                cell.style.background  = '#eaf2fb';
+                cell.style.color       = '#1e5f9e';
+                cell.style.borderColor = '#1e5f9e';
+                cell.querySelector('.tyre-cell-detail').textContent = side + ' · ' + damage;
+              }
+              posInput.dispatchEvent(new Event('input',  { bubbles: true }));
+              posInput.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+          });
+        });
+
+        // Out-of-fuel: sync event-row count to quantity input.
+        root.querySelectorAll('.of-events').forEach(function (ofRoot) {
+          if (ofRoot.dataset.bound === '1') return;
+          ofRoot.dataset.bound = '1';
+          var qtyInput  = ofRoot.querySelector('.of-quantity-input');
+          var container = ofRoot.querySelector('.of-events-container');
+          if (!qtyInput || !container) return;
+          var max = parseInt(ofRoot.dataset.ofMax || '10', 10);
+          function rebuild() {
+            var n = Math.max(1, Math.min(max, parseInt(qtyInput.value, 10) || 1));
+            qtyInput.value = n;
+            while (container.children.length < n) {
+              var template = container.children[0];
+              if (!template) return;
+              var clone = template.cloneNode(true);
+              clone.querySelectorAll('input, select').forEach(function (el) {
+                if (el.tagName === 'SELECT') el.value = '';
+                else el.value = '';
+              });
+              var num = container.children.length + 1;
+              var labels = clone.querySelectorAll('label');
+              if (labels[0]) labels[0].textContent = 'Event ' + num + ' — when?';
+              container.appendChild(clone);
+            }
+            while (container.children.length > n) {
+              container.removeChild(container.lastElementChild);
+            }
+          }
+          qtyInput.addEventListener('input', rebuild);
+          qtyInput.addEventListener('change', rebuild);
+        });
+      }
+
+      // ---- Auto-save for incident edit forms --------------------------
+      (function () {
+        var saveTimers = new WeakMap();
+
+        function formToBody(formEl) {
+  var params = new URLSearchParams();
+
+  formEl.querySelectorAll('input, select, textarea').forEach(function (field) {
+    if (!field.name || field.disabled) return;
+
+    if ((field.type === 'checkbox' || field.type === 'radio') &&
+        !field.checked) return;
+
+    if (field.tagName === 'SELECT' && field.multiple) {
+      Array.from(field.selectedOptions).forEach(function (option) {
+        params.append(field.name, option.value);
+      });
+    } else {
+      params.append(field.name, field.value);
+    }
+  });
+
+  return params.toString();
+}
+
+        function flashSaved(formEl) {
+          var card = formEl.closest('.incident-card');
+          if (!card) return;
+          var badge = card.querySelector('.incident-saved-badge');
+          if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'incident-saved-badge';
+            badge.style.cssText = 'font-size:0.75rem;color:#2b8a3e;margin-left:0.5rem;';
+            var header = card.querySelector('div');
+            if (header) header.appendChild(badge);
+          }
+          badge.textContent = '· saved ✓';
+          clearTimeout(badge._t);
+          badge._t = setTimeout(function () { badge.textContent = ''; }, 1600);
+        }
+
+        function readViewHtml(inc) {
+          var html = '';
+          if (inc.incident_type === 'accident') {
+            var sev = inc.severity || '';
+            var sevColour = (sev === 'major')
+              ? 'background:#fde7e7;color:#a02525;'
+              : 'background:#fff7e6;color:#8a5a00;';
+            var sevHtml = sev
+              ? '<span style="display:inline-block;font-size:0.72rem;padding:2px 8px;border-radius:10px;font-weight:600;' + sevColour + '">'
+                + sev.charAt(0).toUpperCase() + sev.slice(1) + '</span>'
+              : '<span class="muted">—</span>';
+            html = 'Severity: ' + sevHtml;
+          } else if (inc.incident_type === 'breakdown') {
+            html = 'Issue: ' + (inc.issue_label || inc.issue_code || '');
+          } else if (inc.incident_type === 'out_of_fuel') {
+            html = 'Times ran out: <strong>' + (inc.quantity || '—') + '</strong>';
+            var evs = inc.out_of_fuel_events || [];
+            if (evs.length) {
+              html += '<ul style="margin:0.3rem 0 0;padding-left:1.1rem;'
+                    + 'font-size:0.82rem;color:#4b5563;">';
+              evs.forEach(function (ev) {
+                var at = (ev.occurred_at || '').substring(0, 16).replace('T', ' ');
+                html += '<li>' + at
+                      + (ev.location_text ? ' — ' + ev.location_text : '')
+                      + '</li>';
+              });
+              html += '</ul>';
+            }
+          } else if (inc.incident_type === 'tyres_damaged') {
+            var td = inc.tyre_details || [];
+            html = td.length
+              ? td.map(function (t) {
+                  return '<span style="display:inline-block;background:#f0f2f5;border-radius:4px;padding:1px 6px;margin-right:3px;font-size:0.78rem;white-space:nowrap;" title="axle ' + t.position + ' · ' + t.side + ' · ' + t.damage + '">#'
+                    + t.position + ' ' + (t.side||'?').charAt(0).toUpperCase() + '/' + (t.damage||'?').charAt(0).toUpperCase() + '</span>';
+                }).join('')
+              : '<span class="muted">—</span>';
+          }
+          if (inc.notes) {
+            html += '<div class="muted" style="font-size:0.82rem;margin-top:0.25rem;white-space:pre-wrap;">' + inc.notes + '</div>';
+          }
+          return html;
+        }
+
+        function refreshReadView(formEl, incidentId) {
+          fetch('/incidents/api/incidents/' + encodeURIComponent(incidentId), {
+            credentials: 'same-origin',
+          }).then(function (r) {
+            if (!r.ok) throw new Error('refresh ' + r.status);
+            return r.json();
+          }).then(function (inc) {
+            var readEl = document.getElementById('inc-read-' + incidentId);
+            if (readEl) readEl.innerHTML = readViewHtml(inc);
+            var card = formEl.closest('.incident-card');
+            if (card) {
+              var meta = card.querySelector('.incident-location-tag');
+              if (meta) {
+                var label = '';
+                if (inc.incident_type === 'out_of_fuel') {
+                  var seen = [];
+                  (inc.out_of_fuel_events || []).forEach(function (ev) {
+                    if (ev.location_text && seen.indexOf(ev.location_text) === -1) {
+                      seen.push(ev.location_text);
+                    }
+                  });
+                  if (seen.length) label = '@ ' + seen.join(', ');
+                } else if (inc.location_text) {
+                  label = '@ ' + inc.location_text;
+                }
+                meta.textContent = label;
+              }
+            }
+          }).catch(function (e) { console.warn('incident read-view refresh failed:', e); });
+        }
+
+        function submit(formEl, closeAfterSave) {
+  var action = formEl.getAttribute('data-action');
+  if (!action) return Promise.resolve(false);
+
+  return fetch(action, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded'
+    },
+    body: formToBody(formEl),
+    credentials: 'same-origin',
+    redirect: 'manual'
+  }).then(function (r) {
+
+    if (r.type === 'opaqueredirect' || r.ok || r.status === 0) {
+      flashSaved(formEl);
+
+      var incId = formEl.dataset.incidentId;
+
+      if (incId) refreshReadView(formEl, incId);
+
+      if (closeAfterSave && incId) {
+        window.toggleIncidentEdit(incId);
+      }
+
+      return true;
+    }
+
+    throw new Error('Incident save failed: HTTP ' + r.status);
+
+  }).catch(function (e) {
+    console.warn('incident save failed:', e);
+    return false;
+  });
+}
+
+        function scheduleSave(formEl) {
+          if (formEl.dataset.justOpened === '1') return;
+          var prev = saveTimers.get(formEl);
+          if (prev) clearTimeout(prev);
+          saveTimers.set(formEl, setTimeout(function () { submit(formEl); }, 700));
+        }
+
+        document.querySelectorAll('.incident-edit-form').forEach(function (formEl) {
+
+  bindPickersIn(formEl);
+
+  // Automatically save changes when fields are modified.
+  formEl.addEventListener('input', function () {
+    scheduleSave(formEl);
+  });
+
+  formEl.addEventListener('change', function () {
+    scheduleSave(formEl);
+  });
+
+});
+
+// NOTE: the Done button was removed — auto-save persists changes on
+// every input, and the .incident-toggle-btn (labelled "Done" inside
+// the form) closes the form. No separate submit path is needed.
       })();
     </script>
   {% endif %}

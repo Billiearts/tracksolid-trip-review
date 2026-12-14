@@ -142,10 +142,48 @@
           Trip history viewer (Completed trips page)
         </label>
 
+        <div style="border-top:1px solid #eee; margin:0.5rem 0; padding-top:0.5rem;"></div>
+
+        <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.9rem;cursor:pointer;margin-bottom:0.35rem;">
+          <input type="checkbox" name="extra_incidents_view"
+                 {% if 'incidents_view' in (user.extra_roles or []) %}checked{% endif %}>
+          Incidents — view
+          <span class="muted" style="font-size:0.8rem;">(browse the incidents list and details)</span>
+        </label>
+
+        <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.9rem;cursor:pointer;margin-bottom:0.35rem;">
+          <input type="checkbox" name="extra_incidents_report"
+                 {% if 'incidents_report' in (user.extra_roles or []) %}checked{% endif %}>
+          Incidents — report new
+          <span class="muted" style="font-size:0.8rem;">(log a new incident)</span>
+        </label>
+
+        <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.9rem;cursor:pointer;margin-bottom:0.35rem;">
+          <input type="checkbox" name="extra_incidents_edit"
+                 {% if 'incidents_edit' in (user.extra_roles or []) %}checked{% endif %}>
+          Incidents — edit
+          <span class="muted" style="font-size:0.8rem;">(modify an existing incident)</span>
+        </label>
+
+        <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.9rem;cursor:pointer;margin-bottom:0.35rem;">
+          <input type="checkbox" name="extra_incidents_manage_codes"
+                 {% if 'incidents_manage_codes' in (user.extra_roles or []) %}checked{% endif %}>
+          Incidents — manage breakdown codes
+          <span class="muted" style="font-size:0.8rem;">(add / deactivate issue codes)</span>
+        </label>
+
+        <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.9rem;cursor:pointer;margin-bottom:0.35rem;">
+          <input type="checkbox" name="extra_incidents_manage_locations"
+                 {% if 'incidents_manage_locations' in (user.extra_roles or []) %}checked{% endif %}>
+          Incidents — manage locations
+          <span class="muted" style="font-size:0.8rem;">(add / deactivate incident locations)</span>
+        </label>
+
         <p class="muted" style="font-size:0.78rem; margin:0.35rem 0 0;">
-          Admins and super-admins always have all Drivers permissions.
-          Grant the specific capabilities here to individual users who
-          need them without full admin access.
+          Admins and super-admins always have all permissions. Grant
+          the specific capabilities here to individual users who need
+          them without full admin access. Any Incidents role grants at
+          least read access to the Incidents tab.
         </p>
       </div>
       <button type="submit" style="width: 100%;">Save changes</button>

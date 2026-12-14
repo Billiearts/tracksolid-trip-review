@@ -229,7 +229,16 @@
   <h3 style="font-size:0.95rem; margin:0 0 0.75rem;">Current assignment</h3>
   {% if current %}
     <p>
-      <strong>{{ current.truck_id or current.imei }}</strong><br>
+      <strong>{{ current.truck_id or current.imei }}</strong>
+      {% if current.hold_for_attribution %}
+        <span title="Attribution held until the trip ends"
+              style="display:inline-block;font-size:0.7rem;padding:1px 8px;
+                     border-radius:6px;background:#eaf2fb;color:#1e5f9e;
+                     font-weight:600;margin-left:0.4rem;">
+          🔒 held ({{ current.hold_reason or '?' }})
+        </span>
+      {% endif %}
+      <br>
       Since {{ current.assigned_at.strftime('%Y-%m-%d %H:%M:%S') }}
     </p>
     {% if current.assigned_by_name or current.assigned_by_email %}
@@ -241,12 +250,41 @@
     {% if can_assign %}
       <form method="post"
             action="{{ url_for('drivers.release', assignment_id=current.id) }}"
-            style="margin-top:0.75rem;">
+            style="margin-top:0.75rem;"
+            id="release-form">
+        <div class="field" style="margin-bottom:0.6rem;">
+          <label for="release_reason">Release reason</label>
+          <select id="release_reason" name="reason">
+            <option value="manual">Manual (normal end of shift)</option>
+            <option value="accident">Accident — keep trip attributed</option>
+            <option value="breakdown">Breakdown — keep trip attributed</option>
+            <option value="recovery">Recovery — keep trip attributed</option>
+            <option value="demo">Demo / test — keep trip attributed (12 h window)</option>
+          </select>
+          <p id="hold-note" class="muted"
+             style="font-size:0.78rem;margin:0.35rem 0 0;" hidden>
+            This release will set an attribution hold. The driver is
+            free for dispatch, but the trip stays credited to them (and
+            to this truck) until its end is detected.
+          </p>
+        </div>
         <button type="submit" class="btn-edit"
                 style="background:#fde7e7; color:#a02525; border-color:#e2b3b3;">
           Release
         </button>
       </form>
+      <script>
+        (function () {
+          var sel  = document.getElementById('release_reason');
+          var note = document.getElementById('hold-note');
+          if (!sel || !note) return;
+          function update() {
+            note.hidden = sel.value === 'manual';
+          }
+          sel.addEventListener('change', update);
+          update();
+        })();
+      </script>
     {% endif %}
   {% elif not driver.deleted_at and can_assign %}
     <p class="muted">Not currently assigned to a truck.</p>
@@ -398,6 +436,15 @@
                   <span class="muted">auto (trip ended)</span>
                 {% elif a.released_reason == 'manual' %}
                   <span class="muted">manual</span>
+                {% elif a.released_reason in
+                        ('accident','breakdown','recovery','demo') %}
+                  <span class="muted">{{ a.released_reason }}
+                    {% if a.hold_for_attribution %}
+                      · 🔒 held
+                    {% elif a.hold_until %}
+                      · hold cleared
+                    {% endif %}
+                  </span>
                 {% else %}
                   <span class="muted">—</span>
                 {% endif %}

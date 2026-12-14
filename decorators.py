@@ -117,3 +117,35 @@ def has_role(role_name: str):
             return f(*args, **kwargs)
         return wrapper
     return decorator
+
+
+# ---------------------------------------------------------------------------
+# Capability checks (role-in-extra_roles OR admin/super_admin)
+# ---------------------------------------------------------------------------
+#
+# These are the "can do X" helpers the incidents blueprint uses. They
+# intentionally let admin and super_admin through *without* the role,
+# because admins already have all capabilities by their base role.
+#
+# Every check returns a bool. Callers decide whether a missing
+# capability should 403 or just hide a button.
+
+def _session_roles() -> set[str]:
+    return set(session.get("extra_roles") or [])
+
+
+def _is_admin_like() -> bool:
+    return session.get("role") in ("admin", "super_admin")
+
+
+def has_any_role(*role_names: str) -> bool:
+    """True if the session has any of the given extra_roles, or is admin.
+
+    Admins pass unconditionally — this is what makes "add a new role"
+    additive rather than a whack-a-mole of new checks on the admin
+    path.
+    """
+    if _is_admin_like():
+        return True
+    roles = _session_roles()
+    return any(r in roles for r in role_names)
