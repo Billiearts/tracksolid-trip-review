@@ -351,9 +351,24 @@ def _resolve_assignment_for_imei(imei: str,
     if not imei:
         return None
 
-    client = incidents_svc._client()
+        ts = _parse_dt(trip_start) if trip_start else None
+        te = _parse_dt(trip_end)   if trip_end   else None
+        # Format timestamps as UTC with a Z suffix — PostgREST parses `Z`
+        # reliably, while `+00:00` in an `or_()` filter string gets the
+        # `+` treated as a space in the URL query and breaks the filter.
+        def _z(dt):
+            if dt is None:
+                return None
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    # 1. Open assignment (released_at is NULL).
+        if ts is not None:
+            builder = builder.lte("assigned_at", _z(te or ts))
+        if ts is not None:
+            builder = builder.or_(
+                f"released_at.is.null,released_at.gte.{_z(ts)}"
+            )
     try:
         resp = (client.table("truck_assignments")
                 .select("id,driver_id,imei,truck_id,assigned_at,"
@@ -391,13 +406,19 @@ def _resolve_assignment_for_imei(imei: str,
                    .eq("imei", imei))
         ts = _parse_dt(trip_start) if trip_start else None
         te = _parse_dt(trip_end)   if trip_end   else None
+        # Format timestamps as UTC with a Z suffix — PostgREST parses `Z`
+        # reliably, while `+00:00` in an `or_()` filter string gets the
+        # `+` treated as a space in the URL query and breaks the filter.
+        def _z(dt):
+            if dt is None:
+                return None
+            return _utc(dt).strftime("%Y-%m-%dT%H:%M:%SZ")
+
         if ts is not None:
-            # assigned_at <= trip_end (if given) or <= now
-            # released_at is null OR released_at >= trip_start
-            builder = builder.lte("assigned_at", _iso(te or ts))
+            builder = builder.lte("assigned_at", _z(te or ts))
         if ts is not None:
             builder = builder.or_(
-                f"released_at.is.null,released_at.gte.{_iso(ts)}"
+                f"released_at.is.null,released_at.gte.{_z(ts)}"
             )
         resp = (builder.order("assigned_at", desc=True)
                 .limit(1)
