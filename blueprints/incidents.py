@@ -337,13 +337,13 @@ def _resolve_assignment_for_imei(imei: str,
                                  trip_end: str | None = None) -> dict | None:
     """Find the assignment that a trip belongs to, by IMEI.
 
-    Prefers an OPEN assignment (released_at is NULL) for the device.
-    If none is open, picks the most recent assignment whose
-    [assigned_at, released_at] window overlaps the trip window
-    (when trip_start / trip_end are supplied). If neither yields a
-    match, returns the most recent assignment for the device — an
-    incident still needs *an* assignment, and the newest is the most
-    likely owner.
+    Three-tier lookup:
+      1. An OPEN assignment (released_at IS NULL) for the device.
+      2. A released assignment whose window overlaps the trip window
+         (assigned_at <= trip_end AND released_at >= trip_start).
+      3. The most recent assignment for the device, regardless of state —
+         last-resort fallback for trips whose start/end weren't detected
+         and whose assignment was auto-released.
 
     Returns the same dict shape as `_find_assignment`, or None.
     """
@@ -351,24 +351,20 @@ def _resolve_assignment_for_imei(imei: str,
     if not imei:
         return None
 
-        ts = _parse_dt(trip_start) if trip_start else None
-        te = _parse_dt(trip_end)   if trip_end   else None
-        # Format timestamps as UTC with a Z suffix — PostgREST parses `Z`
-        # reliably, while `+00:00` in an `or_()` filter string gets the
-        # `+` treated as a space in the URL query and breaks the filter.
-        def _z(dt):
-            if dt is None:
-                return None
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    client = incidents_svc._client()
 
-        if ts is not None:
-            builder = builder.lte("assigned_at", _z(te or ts))
-        if ts is not None:
-            builder = builder.or_(
-                f"released_at.is.null,released_at.gte.{_z(ts)}"
-            )
+    # Timestamp formatter for PostgREST `or_()` filter strings. `+00:00`
+    # in the offset gets its `+` treated as a space in the URL query
+    # string, which breaks `or_()` — use a `Z`-terminated UTC form
+    # instead, which PostgREST parses reliably.
+    def _z(dt: datetime | None) -> str | None:
+        if dt is None:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # 1. Open assignment (released_at is NULL).
     try:
         resp = (client.table("truck_assignments")
                 .select("id,driver_id,imei,truck_id,assigned_at,"
@@ -396,8 +392,8 @@ def _resolve_assignment_for_imei(imei: str,
     except Exception:
         log.exception("_resolve_assignment_for_imei: open lookup failed")
 
-    # 2. Most recent assignment for the device — optionally narrowed
-    #    to a window that overlaps the trip.
+    # 2. Windowed lookup — most recent assignment whose window overlaps
+    #    the trip window. Only applied when trip_start is supplied.
     try:
         builder = (client.table("truck_assignments")
                    .select("id,driver_id,imei,truck_id,assigned_at,"
@@ -406,17 +402,8 @@ def _resolve_assignment_for_imei(imei: str,
                    .eq("imei", imei))
         ts = _parse_dt(trip_start) if trip_start else None
         te = _parse_dt(trip_end)   if trip_end   else None
-        # Format timestamps as UTC with a Z suffix — PostgREST parses `Z`
-        # reliably, while `+00:00` in an `or_()` filter string gets the
-        # `+` treated as a space in the URL query and breaks the filter.
-        def _z(dt):
-            if dt is None:
-                return None
-            return _utc(dt).strftime("%Y-%m-%dT%H:%M:%SZ")
-
         if ts is not None:
             builder = builder.lte("assigned_at", _z(te or ts))
-        if ts is not None:
             builder = builder.or_(
                 f"released_at.is.null,released_at.gte.{_z(ts)}"
             )
@@ -440,13 +427,9 @@ def _resolve_assignment_for_imei(imei: str,
     except Exception:
         log.exception("_resolve_assignment_for_imei: windowed lookup failed")
 
-    # 3. Last resort: the most recent assignment for this IMEI, regardless
-    #    of released state. A trip may have no detected start (so the
-    #    windowed lookup above can't match), and the assignment may have
-    #    been auto-released (so the open-assignment lookup can't match) —
-    #    but the most recent assignment is still the most likely owner of
-    #    a recent trip on this device. An incident MUST have *an*
-    #    assignment_id, and this is the best default.
+    # 3. Last resort — most recent assignment for the IMEI regardless of
+    #    state. An incident needs an assignment_id, and the newest one is
+    #    the most likely owner of a recent trip on this device.
     try:
         resp = (client.table("truck_assignments")
                 .select("id,driver_id,imei,truck_id,assigned_at,"
