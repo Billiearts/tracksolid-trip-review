@@ -273,6 +273,7 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
     # assignment) still show up.
     # ------------------------------------------------------------------
     incidents: list[dict] = []
+    assignment_id = None
     try:
         resolved_assignment = None
         if trip_start:
@@ -297,6 +298,7 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
         "driver_id":         resolved_driver_id,
         "driver_name":       resolved_driver_name,
         "imei":              imei,
+        "assignment_id":     assignment_id,
         "query_begin":       begin,
         "query_end":         end,
         "trip_start":        trip_start,

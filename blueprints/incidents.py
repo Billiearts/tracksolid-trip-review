@@ -419,6 +419,46 @@ def _resolve_assignment_for_imei(imei: str,
     except Exception:
         log.exception("_resolve_assignment_for_imei: windowed lookup failed")
 
+    # 3. Last resort: the most recent assignment for this IMEI, regardless
+    #    of released state. A trip may have no detected start (so the
+    #    windowed lookup above can't match), and the assignment may have
+    #    been auto-released (so the open-assignment lookup can't match) —
+    #    but the most recent assignment is still the most likely owner of
+    #    a recent trip on this device. An incident MUST have *an*
+    #    assignment_id, and this is the best default.
+    try:
+        resp = (client.table("truck_assignments")
+                .select("id,driver_id,imei,truck_id,assigned_at,"
+                        "released_at,hold_for_attribution,hold_reason,"
+                        "hold_until")
+                .eq("imei", imei)
+                .order("assigned_at", desc=True)
+                .limit(1)
+                .execute())
+        rows = resp.data or []
+        if rows:
+            row = rows[0]
+            log.warning(
+                "_resolve_assignment_for_imei: falling back to most "
+                "recent assignment %s for imei %s (no open, no window match) — "
+                "released_at=%s assigned_at=%s",
+                row["id"], imei, row.get("released_at"),
+                row.get("assigned_at"),
+            )
+            return {
+                "assignment_id":        row["id"],
+                "driver_id":            row.get("driver_id"),
+                "imei":                 row.get("imei") or "",
+                "truck_id":             row.get("truck_id") or "",
+                "assigned_at":          _parse_dt(row.get("assigned_at")),
+                "released_at":          _parse_dt(row.get("released_at")),
+                "hold_for_attribution": bool(row.get("hold_for_attribution")),
+                "hold_reason":          row.get("hold_reason") or "",
+                "hold_until":           _parse_dt(row.get("hold_until")),
+            }
+    except Exception:
+        log.exception("_resolve_assignment_for_imei: fallback lookup failed")
+
     return None
 
 

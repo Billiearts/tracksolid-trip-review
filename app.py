@@ -495,7 +495,7 @@ def _refresh_computed_incidents(computed: dict) -> dict:
         return computed
     from services import incidents as incidents_svc
     try:
-        _assignment_id = none
+        _assignment_id = None
         if computed.get("imei") and computed.get("trip_start"):
             _resolved = drivers_svc.resolve_trip_assignment(
                 computed["imei"], computed["trip_start"],
@@ -506,7 +506,7 @@ def _refresh_computed_incidents(computed: dict) -> dict:
             assignment_id=_assignment_id,
             imei=computed.get("imei"),
             trip_end=computed.get("trip_end"),
-            include_after_trip_end=true,
+            include_after_trip_end=True,
         )
     except exception:
         log.exception("_refresh_computed_incidents: refresh failed; "
