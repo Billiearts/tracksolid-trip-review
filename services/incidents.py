@@ -456,7 +456,7 @@ def create_incident(*,
             )
 
     payload = {
-        "assignment_id":      assignment_id,
+        "assignment_id":      _blank(assignment_id),
         "driver_id":          _blank(driver_id),
         "truck_id":           truck_id,
         "imei":               _blank(imei),
@@ -750,7 +750,7 @@ def create_breakdown_batch(
     payloads: list[dict] = []
     for entry in cleaned:
         row = {
-            "assignment_id":      assignment_id,
+            "assignment_id":      _blank(assignment_id),
             "driver_id":          _blank(driver_id),
             "truck_id":           truck_id,
             "imei":               _blank(imei),
