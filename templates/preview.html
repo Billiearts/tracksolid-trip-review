@@ -542,7 +542,8 @@
                        assignment_id=(c.assignment_id if c.assignment_id is defined else ''),
                        imei=(c.imei if c.imei is defined else ''),
                        trip_start=(c.trip_start.isoformat() if c.trip_start else ''),
-                       trip_end=(c.trip_end.isoformat() if c.trip_end else '')) }}
+                       trip_end=(c.trip_end.isoformat() if c.trip_end else ''),
+                       truck_id=(c.truck_id if c.truck_id is defined else '')) }}
                 </div>
               </div>
             {% else %}
@@ -551,6 +552,7 @@
                    imei=(c.imei if c.imei is defined else ''),
                    trip_start=(c.trip_start.isoformat() if c.trip_start else ''),
                    trip_end=(c.trip_end.isoformat() if c.trip_end else ''),
+                   truck_id=(c.truck_id if c.truck_id is defined else ''),
                    breakdown_issues=incident_breakdown_issues,
                    locations=incident_locations,
                    severities=['minor','major'],
@@ -724,7 +726,8 @@
                        assignment_id=(c.assignment_id if c.assignment_id is defined else ''),
                        imei=(c.imei if c.imei is defined else ''),
                        trip_start=(c.trip_start.isoformat() if c.trip_start else ''),
-                       trip_end=(c.trip_end.isoformat() if c.trip_end else '')) }}
+                       trip_end=(c.trip_end.isoformat() if c.trip_end else ''),
+                       truck_id=(c.truck_id if c.truck_id is defined else '')) }}
                 </div>
               </div>
             {% else %}
@@ -733,6 +736,7 @@
                    imei=(c.imei if c.imei is defined else ''),
                    trip_start=(c.trip_start.isoformat() if c.trip_start else ''),
                    trip_end=(c.trip_end.isoformat() if c.trip_end else ''),
+                   truck_id=(c.truck_id if c.truck_id is defined else ''),
                    breakdown_issues=incident_breakdown_issues,
                    locations=incident_locations,
                    severities=['minor','major'],
@@ -1565,6 +1569,7 @@
               imei:          picker.dataset.imei || '',
               trip_start:    picker.dataset.tripStart || '',
               trip_end:      picker.dataset.tripEnd || '',
+              truck_id:      picker.dataset.truckId || '',
               incident_type: itype,
               notes: (form.querySelector('textarea[name="notes"]') || {}).value || ''
             };

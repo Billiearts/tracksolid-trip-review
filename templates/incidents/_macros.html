@@ -1,8 +1,12 @@
 {# ---------------------------------------------------------------------
-   templates/incidents/_macros.html — v6
+   templates/incidents/_macros.html — v7
    All incident macros live here. Every macro referenced by
    preview.html, list.html, detail.html, and report.html is defined
    in this file.
+
+   v7 (Dec 2026): no_incidents_picker + editable_incidents gain a
+   `truck_id` parameter so the inline-create payload can carry the
+   truck's display name even when the truck is unassigned.
    --------------------------------------------------------------------- #}
 
 
@@ -13,7 +17,6 @@
     'out_of_fuel':   'Out of fuel',
     'tyres_damaged': 'Tyres damaged',
   } -%}
-  {# Accident keeps red; every other type is ash/grey. #}
   {%- set colours = {
     'accident':      '#a02525',
     'breakdown':     '#6b7280',
@@ -143,11 +146,7 @@
 {%- endmacro %}
 
 
-{# Multi-entry breakdown picker — used by /incidents/report and by the
-   inline pickers on the preview page. Renders N issue+location pairs.
-   Each pair submits issue_code[] and location_id[] (parallel arrays).
-   The JS appends rows; the server's create_breakdown_batch handles
-   them all at once. #}
+{# Multi-entry breakdown picker. #}
 {% macro breakdown_pair_picker(breakdown_issues, locations) -%}
   <div class="breakdown-pairs" id="breakdown-pairs">
     <div class="breakdown-pair"
@@ -370,20 +369,16 @@
 
 
 {# Render the incident area when the trip has no incidents yet (or as
-   an inline add-form inside editable_incidents). No nested <form> —
-   the macro is rendered inside an outer <form> (export-form /
-   edit-meta-form), and nested forms are invalid HTML (browsers
-   silently drop the inner <form>, which breaks the JS). So this uses
-   a <div> and a plain button; the JS collects the named fields and
-   POSTs JSON to /incidents/inline-create.
+   an inline add-form inside editable_incidents).
 
-   `suffix` distinguishes multiple instances on the same page so their
-   IDs stay unique. The JS binds by class (.no-inc-picker-root) rather
-   than ID, so the suffix only affects the id="..." attributes. #}
+   v7: gains a `truck_id` parameter — emitted as data-truck-id so the
+   inline-create payload can carry the truck's display name even when
+   the truck has no assignment. #}
 {% macro no_incidents_picker(assignment_id,
                               imei='',
                               trip_start='',
                               trip_end='',
+                              truck_id='',
                               breakdown_issues=None, locations=None,
                               severities=None, tyre_layout=None,
                               tyre_damages=None, quantity_max=10,
@@ -398,6 +393,7 @@
        data-imei="{{ imei or '' }}"
        data-trip-start="{{ trip_start or '' }}"
        data-trip-end="{{ trip_end or '' }}"
+       data-truck-id="{{ truck_id or '' }}"
        style="background:#f5f7fa;border:1px dashed #c7ddf3;
               border-radius:6px;padding:0.85rem 0.9rem;">
     <p class="muted" style="margin:0 0 0.6rem;font-size:0.85rem;">
@@ -496,7 +492,8 @@
                             quantity_max, breakdown_issues, locations,
                             action_urls,
                             assignment_id='', imei='',
-                            trip_start='', trip_end='') -%}
+                            trip_start='', trip_end='',
+                            truck_id='') -%}
   {%- for inc in incidents -%}
     {%- set au = action_urls.get(inc.id) or '' -%}
     {%- set card_id = 'inc-' ~ inc.id -%}
@@ -658,6 +655,7 @@
            imei=imei,
            trip_start=trip_start,
            trip_end=trip_end,
+           truck_id=truck_id,
            breakdown_issues=breakdown_issues,
            locations=locations,
            severities=severities,

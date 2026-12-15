@@ -5,6 +5,11 @@ Adds:
   * locations admin (/incidents/locations)
   * /incidents/api/locations
   * quantity / tyre_details / location handling in report + edit
+
+v3 (Dec 2026):
+  * inline_create falls through with assignment_id='' when the truck
+    has no assignment (never assigned to a driver). The incident is
+    still created with assignment_id=NULL — the column is nullable.
 """
 from __future__ import annotations
 
@@ -39,20 +44,6 @@ bp = Blueprint("incidents", __name__, url_prefix="/incidents")
 # ---------------------------------------------------------------------------
 # Access helpers
 # ---------------------------------------------------------------------------
-#
-# Five independent capabilities, each grantable to any user via
-# profiles.extra_roles. Admins and super_admins pass every check
-# without needing the role.
-#
-#   incidents_view               — read the list / detail / APIs
-#   incidents_report             — open the report form and create a new incident
-#   incidents_edit               — edit an existing incident (detail + preview inline)
-#   incidents_manage_codes       — admin page for breakdown issue codes
-#   incidents_manage_locations   — admin page for incident locations
-#
-# Backwards compatibility: `drivers_manage` and `fuel_view` still
-# grant view-only access, so existing users don't lose the tab. Remove
-# from _LEGACY_VIEW_ROLES below to cut them off.
 
 _LEGACY_VIEW_ROLES = ("drivers_manage", "fuel_view")
 
@@ -69,8 +60,6 @@ def _has_view() -> bool:
     if _is_admin():
         return True
     r = _roles()
-    # Any incident-* role grants at least read access — nobody should
-    # see the tab and then land on a 403.
     return (
         "incidents_view" in r
         or "incidents_report" in r
@@ -157,14 +146,7 @@ def _parse_dt_day_end(s: str) -> datetime | None:
 
 
 def _extract_tyre_details_from_form():
-    """Read tyre_details from the form.
-
-    The form submits, per row, one of:
-      tyre_pos[]        — position integer (1..18)
-      tyre_side[]       — outer | inner
-      tyre_damage[]     — blast | puncture | worn
-    These three arrays are kept in sync by the JS in the template.
-    """
+    """Read tyre_details from the form."""
     positions = request.form.getlist("tyre_pos[]")
     sides     = request.form.getlist("tyre_side[]")
     damages   = request.form.getlist("tyre_damage[]")
@@ -184,12 +166,7 @@ def _extract_tyre_details_from_form():
 
 
 def _extract_out_of_fuel_events_from_form():
-    """Read the out-of-fuel event list from the form.
-
-    The form submits two parallel arrays per event:
-      of_time[]      — datetime-local string, e.g. "2026-12-12T14:30"
-      of_location[]  — incident_locations.id (uuid)
-    """
+    """Read the out-of-fuel event list from the form."""
     times = request.form.getlist("of_time[]")
     locs  = request.form.getlist("of_location[]")
     n = max(len(times), len(locs))
@@ -212,16 +189,7 @@ def _extract_out_of_fuel_events_from_form():
 # ---------------------------------------------------------------------------
 
 def _assignment_trip_still_active(row: dict) -> bool:
-    """Return True iff this assignment's trip is still in progress.
-
-    * Open assignments (released_at is NULL) are always considered
-      active — the dispatcher hasn't released the driver.
-    * Released assignments are only "active" for incident-reporting
-      purposes if their attribution hold is set AND the truck is
-      currently on a trip. A held row whose truck has come back to
-      the yard is a *finished* trip — the hold stays for attribution,
-      but a new incident cannot be logged against it.
-    """
+    """Return True iff this assignment's trip is still in progress."""
     if row.get("released_at") is None:
         return True
 
@@ -237,8 +205,6 @@ def _assignment_trip_still_active(row: dict) -> bool:
         state = fleet_state.current_state(imei)
     except Exception:
         log.exception("_assignment_trip_still_active: state lookup failed")
-        # Fail-safe: if we can't tell, allow the row so the user isn't
-        # silently blocked from logging a real incident.
         return True
 
     if state is None:
@@ -279,9 +245,6 @@ def _open_and_held_assignments(limit: int = 500) -> list[dict]:
             or imei
         )
 
-        # Skip assignments whose trip has ended and whose hold is
-        # therefore just an attribution leftover — they should not be
-        # offered as targets for a new incident.
         if not _assignment_trip_still_active(row):
             continue
 
@@ -339,13 +302,8 @@ def _resolve_assignment_for_imei(imei: str,
 
     Three-tier lookup:
       1. An OPEN assignment (released_at IS NULL) for the device.
-      2. A released assignment whose window overlaps the trip window
-         (assigned_at <= trip_end AND released_at >= trip_start).
-      3. The most recent assignment for the device, regardless of state —
-         last-resort fallback for trips whose start/end weren't detected
-         and whose assignment was auto-released.
-
-    Returns the same dict shape as `_find_assignment`, or None.
+      2. A released assignment whose window overlaps the trip window.
+      3. The most recent assignment for the device, regardless of state.
     """
     imei = (imei or "").strip()
     if not imei:
@@ -360,10 +318,6 @@ def _resolve_assignment_for_imei(imei: str,
 
     client = incidents_svc._client()
 
-    # Timestamp formatter for PostgREST `or_()` filter strings. `+00:00`
-    # in the offset gets its `+` treated as a space in the URL query
-    # string, which breaks `or_()` — use a `Z`-terminated UTC form
-    # instead, which PostgREST parses reliably.
     def _z(dt: datetime | None) -> str | None:
         if dt is None:
             return None
@@ -399,8 +353,7 @@ def _resolve_assignment_for_imei(imei: str,
     except Exception:
         log.exception("_resolve_assignment_for_imei: open lookup failed")
 
-    # 2. Windowed lookup — most recent assignment whose window overlaps
-    #    the trip window. Only applied when trip_start is supplied.
+    # 2. Windowed lookup.
     try:
         builder = (client.table("truck_assignments")
                    .select("id,driver_id,imei,truck_id,assigned_at,"
@@ -434,9 +387,7 @@ def _resolve_assignment_for_imei(imei: str,
     except Exception:
         log.exception("_resolve_assignment_for_imei: windowed lookup failed")
 
-    # 3. Last resort — most recent assignment for the IMEI regardless of
-    #    state. An incident needs an assignment_id, and the newest one is
-    #    the most likely owner of a recent trip on this device.
+    # 3. Last resort — most recent assignment for the IMEI.
     try:
         resp = (client.table("truck_assignments")
                 .select("id,driver_id,imei,truck_id,assigned_at,"
@@ -470,11 +421,7 @@ def _resolve_assignment_for_imei(imei: str,
     except Exception:
         log.exception("_resolve_assignment_for_imei: fallback lookup failed")
 
-    # 4. Delegate to the service-layer resolver — it has the same
-    #    windowed logic the preview's incident refresh uses, and it
-    #    handles edge cases (hold-based matching, wider windows) that
-    #    the direct queries above don't. If the preview's incidents
-    #    list works, this resolver works too.
+    # 4. Delegate to the service-layer resolver.
     try:
         from services import drivers as _drivers_svc
         _resolved = _drivers_svc.resolve_trip_assignment(
@@ -527,26 +474,10 @@ def _truck_display(imei: str | None, fallback: str = "") -> str:
 
 
 def _resolve_identities_batch(incidents: list[dict]) -> dict[str, dict]:
-    """Batch-resolve driver/truck identity for a list of incidents.
-
-    Returns {incident_id: {driver_id, driver_name, truck_id,
-    truck_display}}.
-
-    Does exactly TWO Supabase queries regardless of row count:
-      1. All assignments for the incidents' assignment_ids.
-      2. All driver names for the union of (incident.driver_id)
-         and (assignment.driver_id).
-
-    Previously index() called _resolve_incident_identity(r) per row,
-    which was up to 2N Supabase round-trips for N rows — the cause of
-    the slow list page.
-    """
+    """Batch-resolve driver/truck identity for a list of incidents."""
     if not incidents:
         return {}
 
-    # Skip the assignment fetch entirely when every row already has a
-    # driver_id and imei — the row itself is authoritative in that case
-    # and the assignment query would return identical data.
     need_assignment = any(
         not (i.get("driver_id") and i.get("imei")) for i in incidents
     )
@@ -572,16 +503,10 @@ def _resolve_identities_batch(incidents: list[dict]) -> dict[str, dict]:
                 "_resolve_identities_batch: assignment fetch failed"
             )
 
-    # Collect the driver ids that still need a name. Also skip when the
-    # caller supplied driver_name on the incident (it comes from the
-    # drivers table's full_name at report time, and only diverges if the
-    # driver was renamed since — which we accept).
     driver_ids = set()
     for inc in incidents:
-        # Own driver id, if not already have a name for it.
         if inc.get("driver_id") and not inc.get("driver_name"):
             driver_ids.add(inc["driver_id"])
-        # Or an assignment's driver id when the incident has none.
         a = assignments_by_id.get(inc.get("assignment_id") or "")
         if a and a.get("driver_id") and not inc.get("driver_name"):
             driver_ids.add(a["driver_id"])
@@ -600,7 +525,6 @@ def _resolve_identities_batch(incidents: list[dict]) -> dict[str, dict]:
                 "_resolve_identities_batch: driver fetch failed"
             )
 
-    # Resolve in Python — zero further queries.
     out: dict[str, dict] = {}
     for inc in incidents:
         own_driver_id   = inc.get("driver_id")
@@ -613,9 +537,6 @@ def _resolve_identities_batch(incidents: list[dict]) -> dict[str, dict]:
         imei      = own_imei      or (assignment or {}).get("imei") or ""
         truck_id  = own_truck_id  or (assignment or {}).get("truck_id") or ""
 
-        # Prefer the incident's own driver_name snapshot when present —
-        # it was correct at report time and we don't need a round-trip
-        # to reproduce it. Fall back to the batch result otherwise.
         driver_name = own_driver_name or driver_names.get(driver_id or "", "")
         truck_display = _truck_display(imei, truck_id)
 
@@ -629,21 +550,7 @@ def _resolve_identities_batch(incidents: list[dict]) -> dict[str, dict]:
 
 
 def _resolve_incident_identity(incident: dict) -> tuple[str, str, str, str]:
-    """Resolve (driver_id, driver_name, truck_id, truck_display).
-
-    Preference order:
-      1. The incident's own driver_id / imei (they were stamped at
-         report time — the most authoritative source).
-      2. The assignment the incident was logged against — same data,
-         but survives a driver_id/imei that's null on the incident
-         (legacy rows, or rows created before those columns were
-         populated).
-      3. Fall back to whatever truck_id string the incident row
-         carries.
-
-    Returns (driver_id, driver_name, truck_id, truck_display).
-    Never raises; on any failure returns the incident's own values.
-    """
+    """Resolve (driver_id, driver_name, truck_id, truck_display)."""
     own_driver_id = incident.get("driver_id")
     own_imei      = incident.get("imei")
     own_truck_id  = incident.get("truck_id") or ""
@@ -680,8 +587,6 @@ def index():
     truck_q     = (request.args.get("truck") or "").strip()
     driver_q    = (request.args.get("driver") or "").strip()
     itype       = (request.args.get("type") or "").strip()
-    # Severity filter removed — every incident was 'minor'/'major' or
-    # neither, and the UI filter added more noise than value.
     location_id = (request.args.get("location_id") or "").strip()
     begin_s     = (request.args.get("begin") or "").strip()
     end_s       = (request.args.get("end") or "").strip()
@@ -689,7 +594,6 @@ def index():
     begin = _parse_dt(begin_s)
     end   = _parse_dt_day_end(end_s)
 
-    # Pagination. per_page is user-selectable, defaulting to 10.
     try:
         page = max(1, int(request.args.get("page", "1")))
     except (TypeError, ValueError):
@@ -727,8 +631,6 @@ def index():
         page = total_pages
         offset = (page - 1) * per_page
 
-    # Batch-resolve identity: 2 queries for the whole page instead of
-    # 2 per row. This is the fix for the slow list page.
     identities = _resolve_identities_batch(rows)
     for r in rows:
         info = identities.get(r["id"])
@@ -849,15 +751,9 @@ def _handle_report_post():
     if incident_type == "tyres_damaged":
         tyre_details = _extract_tyre_details_from_form()
 
-    # Breakdown is multi-entry: the report form posts parallel
-    # `issue_code[]` / `location_id[]` arrays. Build the pairs here
-    # and route through create_breakdown_batch. Everything else keeps
-    # the single-incident path.
     if incident_type == "breakdown":
         codes = request.form.getlist("issue_code[]")
         locs  = request.form.getlist("location_id[]")
-        # Fall back to the scalar field if a non-JS client submitted
-        # the old single-value form.
         if not codes and not locs:
             single_code = (request.form.get("issue_code") or "").strip()
             single_loc  = (request.form.get("location_id") or "").strip()
@@ -976,9 +872,6 @@ def _handle_report_post():
             f"{_truck_display(assignment['imei'], assignment['truck_id'])}.",
             "success",
         )
-    # If the caller sent us here with a `return_to` URL (e.g. from the
-    # preview page's "no incidents — add one" link), bounce them back.
-    # Only allow same-origin relative paths.
     return_to = (request.form.get("return_to") or "").strip()
     if return_to.startswith("/") and not return_to.startswith("//"):
         return redirect(return_to)
@@ -1071,17 +964,7 @@ def edit(incident_id):
 @bp.route("/<incident_id>/add-sibling", methods=["POST"])
 @login_required
 def add_sibling(incident_id):
-    """Create one new breakdown row that inherits the parent's identity.
-
-    Body (JSON or form-encoded):
-      issue_code  — required
-      location_id — required
-      notes       — optional
-
-    Returns 200 {incident: {...}} on success, 400 {error: "..."} on
-    failure, 404 if the parent does not exist. Always JSON — the
-    preview card's JS inserts the returned incident into the DOM.
-    """
+    """Create one new breakdown row that inherits the parent's identity."""
     _require_edit()
     parent = incidents_svc.get_incident(incident_id)
     if not parent:
@@ -1152,10 +1035,10 @@ def inline_create():
       {
         "assignment_id": "..."        (optional — if omitted, resolved
                                        from imei + trip window),
-        "imei":          "...",       (used to resolve the assignment
-                                       when assignment_id is absent)
-        "trip_start":    "ISO",       (optional, for window matching)
-        "trip_end":      "ISO",       (optional, for window matching)
+        "imei":          "...",
+        "trip_start":    "ISO",
+        "trip_end":      "ISO",
+        "truck_id":      "...",       (fallback when unassigned)
         "incident_type": "accident|breakdown|out_of_fuel|tyres_damaged",
         "severity":      "minor|major"           (accident only),
         "issue_code":    "...",                  (breakdown only)
@@ -1166,43 +1049,41 @@ def inline_create():
         "tyre_details":  [{position, side, damage}, ...]
       }
 
-    Returns 200 {incident: {...}} (same shape as api_incident) on
-    success, 400 {error: "..."} on validation failure, 404 if the
-    assignment is not found. The incident is created through the
-    normal validated service path.
+    An unassigned truck can still have incidents recorded against it:
+    when no assignment resolves, the incident is created with
+    assignment_id=NULL and the truck_id/imei from the payload.
     """
     _require_report()
     body = request.get_json(silent=True) or {}
     assignment_id = (body.get("assignment_id") or "").strip()
     imei          = (body.get("imei") or "").strip()
+    payload_truck_id = (body.get("truck_id") or "").strip()
 
     assignment = None
     if assignment_id:
         assignment = _find_assignment(assignment_id)
 
     if not assignment and imei:
-        # Resolve the assignment for this trip from its IMEI. Prefer
-        # the current open/held assignment for the device; fall back
-        # to the most recent assignment whose window overlaps the trip
-        # (if the caller supplied trip_end / trip_start).
         assignment = _resolve_assignment_for_imei(
             imei,
             trip_start=(body.get("trip_start") or "").strip() or None,
             trip_end=(body.get("trip_end") or "").strip() or None,
         )
 
-    if not assignment:
+    if assignment:
+        assignment_id = assignment["assignment_id"]
+    else:
+        assignment_id = ""
+
+    # Need at least one identifier: either an assignment (already
+    # checked above) or the payload's imei/truck_id so the incident
+    # still carries the truck it was reported against.
+    if not assignment and not imei and not payload_truck_id:
         return jsonify({
             "error": ("Could not resolve an assignment for this trip. "
                       "Pass assignment_id, or imei with an active "
                       "assignment.")
         }), 400
-
-    # IMPORTANT: the resolver may have found the assignment from the
-    # IMEI, in which case the local `assignment_id` is still the empty
-    # string from the request body. Point it at the resolved id so the
-    # create_* calls below stamp the right assignment on the row.
-    assignment_id = assignment["assignment_id"]
 
     incident_type = (body.get("incident_type") or "").strip()
     if incident_type not in incidents_svc.INCIDENT_TYPES:
@@ -1226,6 +1107,16 @@ def inline_create():
     if incident_type == "tyres_damaged":
         tyre_details = body.get("tyre_details") or []
 
+    def _assigned(field, fallback):
+        """Value from the resolved assignment, else the payload fallback."""
+        if assignment:
+            return assignment.get(field)
+        return fallback
+
+    truck_id  = _assigned("truck_id",  payload_truck_id)
+    eff_imei  = _assigned("imei",      imei)
+    driver_id = _assigned("driver_id", None)
+
     if incident_type == "breakdown":
         raw_pairs = body.get("pairs") or []
         pairs: list[dict] = []
@@ -1240,9 +1131,9 @@ def inline_create():
         try:
             created = incidents_svc.create_breakdown_batch(
                 assignment_id=assignment_id,
-                truck_id=assignment["truck_id"],
-                imei=assignment["imei"],
-                driver_id=assignment["driver_id"],
+                truck_id=truck_id,
+                imei=eff_imei,
+                driver_id=driver_id,
                 pairs=pairs,
                 notes=notes,
                 reported_by=_caller_id(),
@@ -1256,10 +1147,10 @@ def inline_create():
                 target=(inc["truck_id"] or inc["imei"] or inc["id"]),
                 detail=(f"type=breakdown, "
                         f"driver={inc['driver_id']}, "
-                        f"assignment={assignment['assignment_id']} "
+                        f"assignment={assignment_id or '(unassigned)'} "
                         f"(inline from preview)"),
                 meta={"incident_id": inc["id"],
-                      "assignment_id": assignment["assignment_id"],
+                      "assignment_id": assignment_id or None,
                       "incident_type": "breakdown",
                       "issue_code":   inc.get("issue_code") or None,
                       "location_id":  inc.get("location_id"),
@@ -1290,10 +1181,10 @@ def inline_create():
     try:
         incident = incidents_svc.create_incident(
             assignment_id=assignment_id,
-            truck_id=assignment["truck_id"],
-            imei=assignment["imei"],
+            truck_id=truck_id,
+            imei=eff_imei,
             incident_type=incident_type,
-            driver_id=assignment["driver_id"],
+            driver_id=driver_id,
             severity=severity,
             issue_code=issue_code,
             quantity=quantity,
@@ -1312,9 +1203,10 @@ def inline_create():
                 or incident["id"]),
         detail=(f"type={incident_type}, "
                 f"driver={incident['driver_id']}, "
-                f"assignment={assignment['assignment_id']} (inline from preview)"),
+                f"assignment={assignment_id or '(unassigned)'} "
+                f"(inline from preview)"),
         meta={"incident_id": incident["id"],
-              "assignment_id": assignment["assignment_id"],
+              "assignment_id": assignment_id or None,
               "incident_type": incident_type,
               "severity":     incident.get("severity") or None,
               "issue_code":   incident.get("issue_code") or None,
@@ -1345,16 +1237,10 @@ def inline_create():
     }})
 
 
-
 @bp.route("/<incident_id>/delete", methods=["POST"])
 @login_required
 def delete(incident_id):
-    """Delete one incident row.
-
-    Returns 200 {deleted: {...}} when the client sends
-    `Accept: application/json` or `X-Requested-With: XMLHttpRequest`;
-    otherwise 302 back to the referrer (or the incidents list).
-    """
+    """Delete one incident row."""
     _require_edit()
     wants_json = (
         request.headers.get("X-Requested-With") == "XMLHttpRequest"
@@ -1561,7 +1447,6 @@ def api_incident(incident_id):
     incident = incidents_svc.get_incident(incident_id)
     if not incident:
         return jsonify({"error": "not found"}), 404
-    # Trim to what the card needs to re-render its read view.
     return jsonify({
         "id":                 incident["id"],
         "incident_type":      incident["incident_type"],

@@ -9,6 +9,12 @@ Adds on top of v1:
 
 Attribution is unchanged: reporting any incident sets a hold on the
 assignment via drivers.apply_attribution_hold.
+
+v3 (Dec 2026):
+  * assignment_id is now optional — an incident can be recorded against
+    a truck that was never assigned to a driver. The column is nullable
+    in the DB (see migration), so passing None stores NULL.
+  * apply_attribution_hold is skipped when there is no assignment_id.
 """
 from __future__ import annotations
 
@@ -54,33 +60,7 @@ TYRE_GROUP = {
 
 
 def tyre_layout():
-    """Return the tyre layout grouped by axle and side.
-
-    The structure is:
-      [
-        {
-          "axle":  1,
-          "group": "front",
-          "label": "Axle 1 (Steer)",
-          "tyres": [
-            {"position": 1, "side": "single", "column": "left"},
-            {"position": 2, "side": "single", "column": "right"},
-          ],
-        },
-        {
-          "axle":  2,
-          "group": "hippo",
-          "label": "Axle 2 (Drive 1)",
-          "tyres": [
-            {"position": 3, "side": "outer", "column": "left"},
-            {"position": 4, "side": "inner", "column": "left"},
-            {"position": 5, "side": "outer", "column": "right"},
-            {"position": 6, "side": "inner", "column": "right"},
-          ],
-        },
-        ...
-      ]
-    """
+    """Return the tyre layout grouped by axle and side."""
     layout = []
     pos = 1
     for axle in range(1, 10):
@@ -99,12 +79,6 @@ def tyre_layout():
             else:
                 group = "trailer"
                 label = f"Axle {axle} (Trailer {axle - 3})"
-            # Numbering follows GBC's physical convention:
-            #   Left side  — outer is the odd number, inner is even
-            #                 (pos, pos+1)
-            #   Right side — outer is the EVEN number, inner is odd
-            #                 (pos+2 = inner, pos+3 = outer)
-            # That's why 3=outer, 4=inner, 5=inner, 6=outer, 7=outer, …
             left_outer, left_inner   = pos,     pos + 1
             right_inner, right_outer = pos + 2, pos + 3
             pos += 4
@@ -167,20 +141,7 @@ def _parse_dt(v):
 
 
 def _normalise_tyre_details(raw) -> list[dict] | None:
-    """Coerce list of {position, side, damage} into a canonical list.
-
-    Accepts either:
-      * list of dicts (from the form / blueprint)
-      * None / empty -> None
-
-    The dedupe key is (position, side) — NOT position alone. An axle
-    has two tyres (outer and inner) and both can be damaged; each is a
-    distinct tyre. Position 4 outer and position 4 inner are two
-    separate records.
-
-    Rejects unknown side/damage strings, dedupes by (position, side)
-    (later wins), and sorts by (position, side).
-    """
+    """Coerce list of {position, side, damage} into a canonical list."""
     if not raw:
         return None
     by_key: dict[tuple[int, str], dict] = {}
@@ -202,9 +163,6 @@ def _normalise_tyre_details(raw) -> list[dict] | None:
                 f"Allowed sides: {TYRE_SIDES}. "
                 f"Allowed damages: {TYRE_DAMAGES}."
             )
-        # Side is position-dependent:
-        #   positions 1–2  → side must be 'single' (steer axle)
-        #   positions 3–34 → side must be 'outer' or 'inner'
         if pos in (1, 2):
             if side != "single":
                 raise IncidentError(
@@ -222,8 +180,6 @@ def _normalise_tyre_details(raw) -> list[dict] | None:
         }
     if not by_key:
         return None
-    # Sort by (position, side) so the stored order is deterministic.
-    # Outer before inner within an axle.
     return [
         by_key[k] for k in sorted(
             by_key,
@@ -238,12 +194,7 @@ def _normalise_out_of_fuel_events(
         trip_start: datetime | None = None,
         trip_end: datetime | None = None,
 ) -> list[dict]:
-    """Coerce the out_of_fuel_events payload into a canonical list.
-
-    Each event must have a valid ISO/parseable occurred_at, a resolved
-    location_id, and (after this function) a location_text snapshot.
-    Blanks are rejected. Trip-window bounds are enforced when provided.
-    """
+    """Coerce the out_of_fuel_events payload into a canonical list."""
     if not raw:
         raise IncidentError(
             "Out of fuel requires at least one event (time and location)."
@@ -299,13 +250,12 @@ def _normalise_out_of_fuel_events(
             "location_text": loc["name"],
         })
 
-    # Sort chronologically so the display order is stable.
     cleaned.sort(key=lambda e: e["occurred_at"])
     return cleaned
 
+
 # ---------------------------------------------------------------------------
-# Breakdown issue labels — memoised so a list of 500 incidents doesn't
-# do 500 label lookups.
+# Breakdown issue labels — memoised
 # ---------------------------------------------------------------------------
 
 _issue_label_cache: dict[str, str] = {}
@@ -314,12 +264,7 @@ _ISSUE_LABEL_TTL_SECONDS = 300.0
 
 
 def _issue_label_map(force_refresh: bool = False) -> dict[str, str]:
-    """Return {code: label} for every breakdown issue.
-
-    Memoised for 5 minutes so a page that renders many breakdown
-    incidents pays one query, not N. `force_refresh=True` (used by
-    the code-management routes) reloads immediately.
-    """
+    """Return {code: label} for every breakdown issue."""
     global _issue_label_cache, _issue_label_cache_ts
     import time as _time
     now = _time.monotonic()
@@ -334,7 +279,6 @@ def _issue_label_map(force_refresh: bool = False) -> dict[str, str]:
                 .execute())
     except Exception:
         log.exception("_issue_label_map: query failed")
-        # Preserve whatever we have rather than wiping the cache.
         return _issue_label_cache
 
     labels = {
@@ -345,6 +289,7 @@ def _issue_label_map(force_refresh: bool = False) -> dict[str, str]:
     _issue_label_cache_ts = now
     return labels
 
+
 def _row_to_incident(row: dict) -> dict:
     tyre_details = row.get("tyre_details")
     if not isinstance(tyre_details, list):
@@ -352,8 +297,6 @@ def _row_to_incident(row: dict) -> dict:
     of_events = row.get("out_of_fuel_events")
     if not isinstance(of_events, list):
         of_events = []
-    # Preserve the ISO string form, but make every event's shape
-    # predictable so downstream templates never have to guard.
     normalised_of_events = []
     for ev in of_events:
         if not isinstance(ev, dict):
@@ -363,10 +306,6 @@ def _row_to_incident(row: dict) -> dict:
             "location_id":   ev.get("location_id"),
             "location_text": ev.get("location_text") or "",
         })
-    # For breakdown incidents, look up the human-readable label so
-    # templates never have to render the machine code. Cheap: the label
-    # map is loaded once per call and can be memoised by the caller if
-    # needed. On failure, fall back to the code.
     issue_code = row.get("issue_code") or ""
     issue_label = ""
     if issue_code:
@@ -452,9 +391,6 @@ def _validate(*, incident_type: str,
         if not td:
             raise IncidentError(
                 "Tyre damage requires at least one tyre position.")
-        # 34 distinct tyres on a 9-axle truck:
-        #   axle 1   — 2 steer tyres (1 per side)
-        #   axles 2–9 — 4 tyres each (outer + inner, both sides)
         if len(td) > 34:
             raise IncidentError("Too many tyre positions selected.")
         out["tyre_details"] = td
@@ -484,8 +420,9 @@ def create_incident(*,
                     trip_start: datetime | None = None,
                     trip_end: datetime | None = None,
                     apply_hold: bool = True) -> dict:
-    if not assignment_id:
-        raise IncidentError("Missing assignment id.")
+    # assignment_id is now optional — an incident can be recorded against
+    # a truck that was never assigned to a driver. The column is nullable
+    # in the DB (see migration), so passing None stores NULL.
     if not truck_id:
         raise IncidentError("Missing truck id.")
 
@@ -505,8 +442,6 @@ def create_incident(*,
             raise IncidentError("Location not found.")
         location_text = loc["name"]
 
-    # Out-of-fuel: every event is required, and quantity is derived
-    # from the list length (never trusted from the form).
     normalised_events = None
     if incident_type == "out_of_fuel":
         normalised_events = _normalise_out_of_fuel_events(
@@ -551,7 +486,7 @@ def create_incident(*,
     incident = _row_to_incident(rows[0])
 
     hold_applied = False
-    if apply_hold:
+    if apply_hold and assignment_id:
         from services import drivers as drivers_svc
         reason_map = {
             "accident":      "accident",
@@ -603,9 +538,6 @@ def update_incident(incident_id: str, **fields) -> dict:
         tyre_details=tyre_details,
     )
 
-    # out_of_fuel_events: only touched when the caller passes it, and
-    # only meaningful for out_of_fuel. Whenever present, quantity is
-    # re-derived from the event list.
     events_out = None
     if itype == "out_of_fuel" and "out_of_fuel_events" in fields:
         events_out = _normalise_out_of_fuel_events(
@@ -615,9 +547,6 @@ def update_incident(incident_id: str, **fields) -> dict:
         )
         validated["quantity"] = len(events_out)
     elif itype == "out_of_fuel":
-        # Editing other fields (notes, location) — preserve the stored
-        # events. If somehow the row has none, refuse: an out_of_fuel
-        # incident without events is invalid.
         stored = existing.get("out_of_fuel_events") or []
         if not stored:
             raise IncidentError(
@@ -664,14 +593,7 @@ def update_incident(incident_id: str, **fields) -> dict:
 
 
 def delete_incident(incident_id: str) -> dict:
-    """Delete one incident row and return a summary for audit logging.
-
-    Does NOT touch the assignment's hold flags and does NOT touch any
-    other incident in the same assignment. History stays valid.
-
-    Returns {id, incident_type, truck_id, imei, assignment_id}.
-    Raises IncidentError if the incident does not exist.
-    """
+    """Delete one incident row and return a summary for audit logging."""
     if not incident_id:
         raise IncidentError("Missing incident id.")
     existing = get_incident(incident_id)
@@ -685,9 +607,6 @@ def delete_incident(incident_id: str) -> dict:
     except Exception as exc:
         log.exception("delete_incident failed for %s", incident_id)
         raise IncidentError(f"{type(exc).__name__}: {exc}") from exc
-    # Supabase returns the deleted rows in .data; if empty the row was
-    # already gone (race) — treat as success since the caller only
-    # cares that it is gone.
     return {
         "id":            existing["id"],
         "incident_type": existing["incident_type"],
@@ -704,21 +623,7 @@ def create_sibling_incident(
         location_id: str | None = None,
         notes: str | None = None,
         reported_by: str | None = None) -> dict:
-    """Create one new breakdown row that inherits the parent's identity.
-
-    Copies assignment_id, driver_id, truck_id, imei, incident_type,
-    trip_end_at_report and reported_at from the parent, applies the
-    attribution hold once, and sets the supplied issue_code /
-    location_id / notes.
-
-    The parent MUST be a breakdown (the only multi-entry-capable type).
-    issue_code and location_id are REQUIRED here — the client-side
-    card only calls this once the user has filled both in, so no
-    empty breakdown rows ever reach the DB (design decision b).
-
-    Returns the new incident dict (same shape as create_incident,
-    including `hold_applied`).
-    """
+    """Create one new breakdown row that inherits the parent's identity."""
     if not parent_incident_id:
         raise IncidentError("Missing parent incident id.")
     parent = get_incident(parent_incident_id)
@@ -736,12 +641,10 @@ def create_sibling_incident(
     if not loc_id:
         raise IncidentError("Breakdown requires a location.")
 
-    # Validate the issue code exists.
     labels = _issue_label_map()
     if code not in labels:
         raise IncidentError(f"Unknown issue code {code!r}.")
 
-    # Validate the location exists and snapshot its name.
     loc = get_location(loc_id)
     if not loc:
         raise IncidentError("Location not found.")
@@ -781,17 +684,18 @@ def create_sibling_incident(
     incident = _row_to_incident(rows[0])
 
     hold_applied = False
-    try:
-        from services import drivers as drivers_svc
-        drivers_svc.apply_attribution_hold(
-            parent["assignment_id"], "breakdown",
-        )
-        hold_applied = True
-    except Exception:
-        log.exception(
-            "create_sibling_incident: hold failed for assignment %s",
-            parent["assignment_id"],
-        )
+    if parent.get("assignment_id"):
+        try:
+            from services import drivers as drivers_svc
+            drivers_svc.apply_attribution_hold(
+                parent["assignment_id"], "breakdown",
+            )
+            hold_applied = True
+        except Exception:
+            log.exception(
+                "create_sibling_incident: hold failed for assignment %s",
+                parent["assignment_id"],
+            )
 
     incident["hold_applied"] = hold_applied
     return incident
@@ -808,20 +712,8 @@ def create_breakdown_batch(
         reported_by: str | None = None,
         trip_end_at_report: datetime | None = None,
         apply_hold: bool = True) -> list[dict]:
-    """Create N breakdown incidents, one per {issue_code, location_id} pair.
-
-    All-or-nothing: every pair is validated BEFORE any INSERT. The
-    inserts use a single bulk insert so they land atomically (the
-    Supabase client sends one INSERT with N rows).
-
-    Applies the attribution hold ONCE (the hold lives on the
-    assignment, not the incident).
-
-    Returns the list of created incident dicts, in the order supplied.
-    Raises IncidentError if any pair is invalid.
-    """
-    if not assignment_id:
-        raise IncidentError("Missing assignment id.")
+    """Create N breakdown incidents, one per {issue_code, location_id} pair."""
+    # assignment_id is now optional (see create_incident).
     if not truck_id:
         raise IncidentError("Missing truck id.")
     if not pairs:
@@ -892,7 +784,7 @@ def create_breakdown_batch(
     created = [_row_to_incident(r) for r in rows]
 
     hold_applied = False
-    if apply_hold:
+    if apply_hold and assignment_id:
         from services import drivers as drivers_svc
         try:
             drivers_svc.apply_attribution_hold(assignment_id, "breakdown")
@@ -944,18 +836,7 @@ def list_for_report(assignment_id: str | None,
                     trip_end: datetime | None,
                     *,
                     include_after_trip_end: bool = False) -> list[dict]:
-    """List incidents for a report.
-
-    By default, only incidents with `reported_at <= trip_end` are
-    returned — this is the report *computation* context (you don't
-    want to pull a later trip's incident into this one).
-
-    Pass `include_after_trip_end=True` for the **preview / view**
-    refresh path: incidents logged after the trip was first computed
-    must still appear on the report detail page. The cutoff is
-    skipped; the assignment_id + imei match is what ties the
-    incident to this trip.
-    """
+    """List incidents for a report."""
     if trip_end is None and not include_after_trip_end:
         return []
     cutoff = _iso(trip_end) if trip_end is not None else None
@@ -1007,20 +888,11 @@ def list_recent(*,
                 limit: int = 200,
                 offset: int = 0,
                 return_total: bool = False):
-    """List recent incidents, newest first.
-
-    Returns a plain list by default (backwards compatible). When
-    `return_total=True`, returns `(rows, total_count)` where
-    `total_count` is the number of rows matching the filters across
-    ALL pages — used by the paginated list view.
-
-    `limit` is capped at 2000. `offset` is clamped to ≥ 0.
-    """
+    """List recent incidents, newest first."""
     limit = max(1, min(2000, int(limit or 200)))
     offset = max(0, int(offset or 0))
 
     builder = (_client().table("truck_incidents").select("*"))
-    # When we need the total, request an exact count alongside the page.
     if return_total:
         builder = (_client().table("truck_incidents")
                    .select("*", count="exact"))

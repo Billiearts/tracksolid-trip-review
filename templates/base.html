@@ -1008,16 +1008,18 @@
     // never fired either. The banner is redundant with the usage pill
     // in the topbar, so it's gone — the modal is the user-visible
     // warning.
-    (function () {
-      const modal      = document.getElementById('ratelimit-modal');
-      const modalText  = document.getElementById('ratelimit-modal-text');
-      if (!modal || !modalText) return;
+    // Rate-limit modal — shared logic; called from the usage-pill poller.
+    // No own polling interval: one fetch per tick feeds both the pill and
+    // the modal (the previous version had a 30 s poller here AND a 60 s
+    // poller for the pill = 2 requests per minute per tab).
+    window.__ratelimitapply = (function () {
+      const modal      = document.getelementbyid('ratelimit-modal');
+      const modaltext  = document.getelementbyid('ratelimit-modal-text');
+      if (!modal || !modaltext) return function () {};
 
-      const POLL_MS = 30000;
-
-      function apply(state) {
-        if (!state.rate_limited) {
-          if (state.last_clear) {
+      return function apply(state) {
+        if (!state || !state.rate_limited) {
+          if (state && state.last_clear) {
             sessionStorage.removeItem('ratelimit-modal-seen');
           }
           return;
@@ -1027,23 +1029,13 @@
         if (limitedAt && limitedAt !== seen) {
           modalText.textContent =
             'Your Tracksolid Pro API quota for today has been used up. ' +
-            'The quota resets at ' + state.resets_at + ' UTC.';
-          if (typeof modal.showModal === 'function' && !modal.open) {
-            modal.showModal();
+            'The quota resets at ' + state.resets_AT + ' UTC.';
+          IF (TYPEOF MODAL.SHOWMODAL === 'FUNCTION' && !MODAL.OPEN) {
+            MODAL.SHOWMODAL();
           }
-          sessionStorage.setItem('ratelimit-modal-seen', limitedAt);
+          SESSIONSTORAGE.SETITEM('RATELIMIT-MODAL-SEEN', LIMITEDAT);
         }
-      }
-
-      async function poll() {
-        try {
-          const r = await fetch('/api/usage');
-          if (!r.ok) return;
-          apply(await r.json());
-        } catch (e) { /* ignore */ }
-      }
-      poll();
-      setInterval(poll, POLL_MS);
+      };
     })();
         // ---------------- usage pill ----------------
     //
@@ -1074,6 +1066,11 @@
           const r = await fetch('/api/usage');
           if (!r.ok) return;
           const j = await r.json();
+          // also drive the rate-limit modal from the same response —
+          // this replaces the old separate 30 s modal poller.
+          if (typeof window.__ratelimitapply === 'function') {
+            window.__ratelimitapply(j);
+          }
           if (j.rate_limited) {
             pill.hidden = false;
             label.textContent = 'API: rate limited';
@@ -1101,8 +1098,18 @@
           first = false;
         } catch (e) { /* ignore */ }
       }
+      // Fetch once on load, then every 120 s — but only while the tab is
+      // visible (document.hidden guards against background-tab polls).
+      // The modal warning is also driven from this poll (no separate
+      // 30 s poller — see window.__ratelimitApply above).
       poll();
-      setInterval(poll, 60000);
+      let pillTimer = setInterval(function () {
+        if (document.hidden) return;
+        poll();
+      }, 120000);
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) poll();
+      });
     })();
 
   </script>
