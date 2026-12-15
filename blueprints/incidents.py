@@ -349,7 +349,14 @@ def _resolve_assignment_for_imei(imei: str,
     """
     imei = (imei or "").strip()
     if not imei:
+        log.warning("_resolve_assignment_for_imei: called with empty imei")
         return None
+
+    log.info(
+        "_resolve_assignment_for_imei: resolving imei=%r trip_start=%r "
+        "trip_end=%r",
+        imei, trip_start, trip_end,
+    )
 
     client = incidents_svc._client()
 
@@ -462,6 +469,45 @@ def _resolve_assignment_for_imei(imei: str,
             }
     except Exception:
         log.exception("_resolve_assignment_for_imei: fallback lookup failed")
+
+    # 4. Delegate to the service-layer resolver — it has the same
+    #    windowed logic the preview's incident refresh uses, and it
+    #    handles edge cases (hold-based matching, wider windows) that
+    #    the direct queries above don't. If the preview's incidents
+    #    list works, this resolver works too.
+    try:
+        from services import drivers as _drivers_svc
+        _resolved = _drivers_svc.resolve_trip_assignment(
+            imei,
+            _parse_dt(trip_start) if trip_start else None,
+            trip_end=_parse_dt(trip_end) if trip_end else None,
+        )
+        if _resolved and _resolved.get("assignment_id"):
+            log.info(
+                "_resolve_assignment_for_imei: service-layer resolver "
+                "found assignment %s for imei %s",
+                _resolved["assignment_id"], imei,
+            )
+            return {
+                "assignment_id":        _resolved["assignment_id"],
+                "driver_id":            _resolved.get("driver_id"),
+                "imei":                 _resolved.get("imei") or imei,
+                "truck_id":             _resolved.get("truck_id") or "",
+                "assigned_at":          _parse_dt(_resolved.get("assigned_at")),
+                "released_at":          _parse_dt(_resolved.get("released_at")),
+                "hold_for_attribution": bool(_resolved.get("hold_for_attribution")),
+                "hold_reason":          _resolved.get("hold_reason") or "",
+                "hold_until":           _parse_dt(_resolved.get("hold_until")),
+            }
+    except Exception:
+        log.exception("_resolve_assignment_for_imei: service-layer resolver failed")
+
+    log.warning(
+        "_resolve_assignment_for_imei: ALL paths returned None for imei=%r "
+        "trip_start=%r trip_end=%r — the IMEI has no truck_assignments rows, "
+        "or the lookup is being passed the wrong IMEI",
+        imei, trip_start, trip_end,
+    )
 
     return None
 
