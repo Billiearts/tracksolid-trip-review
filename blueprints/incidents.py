@@ -127,6 +127,19 @@ def _parse_dt(s: str) -> datetime | None:
     s = (s or "").strip()
     if not s:
         return None
+    # Fast path: ISO 8601 with optional microseconds and offset —
+    # this is what `datetime.isoformat()` produces and what the
+    # preview inline picker sends as `trip_end`. The strptime formats
+    # below don't accept the "+00:00" suffix or fractional seconds,
+    # so an isoformat() string silently parsed to None and the
+    # incident was stored with trip_end_at_report = NULL (the bleed).
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        pass
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M",
                 "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
         try:
@@ -768,11 +781,7 @@ def _handle_report_post():
             if not c and not l:
                 continue
             pairs.append({"issue_code": c, "location_id": l})
-        # stamp the trip window the incident is logged for so
-        # list_for_report can disambiguate between trips on the same
-        # truck. without this, incidents from one trip bleed into
-        # another trip's report on the same imei.
-        _trip_end = none
+        _trip_end = None
         _raw_te = (request.form.get("trip_end_at_report") or "").strip()
         if _raw_te:
             _trip_end = _parse_dt(_raw_te)
@@ -827,7 +836,7 @@ def _handle_report_post():
         return redirect(url_for("incidents.detail",
                                 incident_id=created[0]["id"]))
 
-    _trip_end = none
+    _trip_end = None
     _raw_te = (request.form.get("trip_end_at_report") or "").strip()
     if _raw_te:
         _trip_end = _parse_dt(_raw_te)

@@ -862,26 +862,23 @@ def list_for_report(assignment_id: str | None,
     def _matches(inc: dict) -> bool:
         if include_after_trip_end:
             return True
-        # Prefer the exact trip_end_at_report when it's set.
-        if inc.get("trip_end_at_report") is not None and trip_end is not None:
-            # Compare the ISO-normalised timestamps to avoid datetime
-            # precision drift between the DB and our Python objects.
-            try:
-                a = _utc(inc["trip_end_at_report"])
-                b = _utc(trip_end)
-                return a is not None and b is not None and a == b
-            except Exception:
-                return False
-        # Fallback for legacy rows without trip_end_at_report.
-        if cutoff is not None:
-            try:
-                rt = inc.get("reported_at")
-                if rt is None:
-                    return False
-                return _iso(rt) <= cutoff
-            except Exception:
-                return False
-        return True
+        # Strict per-trip mode: an incident must carry an explicit
+        # trip_end_at_report that matches this trip's trip_end.
+        # Rows with trip_end_at_report = NULL are assignment-level,
+        # not trip-level — exclude them. The old `reported_at <= cutoff`
+        # fallback let a NULL-stamped incident from Trip 1 appear in
+        # Trip 2's report (and vice versa) on the same truck.
+        if trip_end is None:
+            return False
+        stored = inc.get("trip_end_at_report")
+        if stored is None:
+            return False
+        try:
+            a = _utc(stored)
+            b = _utc(trip_end)
+            return a is not None and b is not None and a == b
+        except Exception:
+            return False
 
     if assignment_id:
         try:

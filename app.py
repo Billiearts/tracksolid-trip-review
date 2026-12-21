@@ -506,7 +506,7 @@ def _refresh_computed_incidents(computed: dict) -> dict:
             assignment_id=_assignment_id,
             imei=computed.get("imei"),
             trip_end=computed.get("trip_end"),
-            include_after_trip_end=True,
+            include_after_trip_end=False,
         )
     except exception:
         log.exception("_refresh_computed_incidents: refresh failed; "
@@ -1271,7 +1271,7 @@ def preview_job_trip(job_id, item_id):
             assignment_id=_assignment_id,
             imei=_cur.get("imei"),
             trip_end=_cur.get("trip_end"),
-            include_after_trip_end=True,
+            include_after_trip_end=False,
         )
         reports[current_index] = _cur
     except Exception:
@@ -1403,7 +1403,7 @@ def preview_show(preview_id):
             assignment_id=_assignment_id,
             imei=_cur.get("imei"),
             trip_end=_cur.get("trip_end"),
-            include_after_trip_end=True,
+            include_after_trip_end=False,
         )
         reports[current_index] = _cur
     except Exception:
@@ -1887,7 +1887,7 @@ def report_view(report_id):
             assignment_id=_assignment_id,
             imei=_cur.get("imei"),
             trip_end=_cur.get("trip_end"),
-            include_after_trip_end=True,
+            include_after_trip_end=False,
         )
         reports[current_index] = _cur
     except Exception:
