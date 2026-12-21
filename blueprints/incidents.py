@@ -768,6 +768,14 @@ def _handle_report_post():
             if not c and not l:
                 continue
             pairs.append({"issue_code": c, "location_id": l})
+        # stamp the trip window the incident is logged for so
+        # list_for_report can disambiguate between trips on the same
+        # truck. without this, incidents from one trip bleed into
+        # another trip's report on the same imei.
+        _trip_end = none
+        _raw_te = (request.form.get("trip_end_at_report") or "").strip()
+        if _raw_te:
+            _trip_end = _parse_dt(_raw_te)
         try:
             created = incidents_svc.create_breakdown_batch(
                 assignment_id=assignment["assignment_id"],
@@ -777,6 +785,7 @@ def _handle_report_post():
                 pairs=pairs,
                 notes=notes,
                 reported_by=_caller_id(),
+                trip_end_at_report=_trip_end,
             )
         except incidents_svc.IncidentError as exc:
             flash(str(exc), "error")
@@ -818,6 +827,10 @@ def _handle_report_post():
         return redirect(url_for("incidents.detail",
                                 incident_id=created[0]["id"]))
 
+    _trip_end = none
+    _raw_te = (request.form.get("trip_end_at_report") or "").strip()
+    if _raw_te:
+        _trip_end = _parse_dt(_raw_te)
     try:
         incident = incidents_svc.create_incident(
             assignment_id=assignment["assignment_id"],
@@ -833,6 +846,7 @@ def _handle_report_post():
             location_id=location_id,
             notes=notes,
             reported_by=_caller_id(),
+            trip_end_at_report=_trip_end,
         )
     except incidents_svc.IncidentError as exc:
         flash(str(exc), "error")
@@ -1128,6 +1142,7 @@ def inline_create():
             if not c and not l:
                 continue
             pairs.append({"issue_code": c, "location_id": l})
+        _trip_end_dt = _parse_dt(body.get("trip_end") or "")
         try:
             created = incidents_svc.create_breakdown_batch(
                 assignment_id=assignment_id,
@@ -1137,6 +1152,7 @@ def inline_create():
                 pairs=pairs,
                 notes=notes,
                 reported_by=_caller_id(),
+                trip_end_at_report=_trip_end_dt,
             )
         except incidents_svc.IncidentError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -1178,6 +1194,10 @@ def inline_create():
             for inc in created
         ]})
 
+    # stamp the trip window the incident belongs to. the preview
+    # carries `trip_end` in the payload — pass it through so
+    # list_for_report can disambiguate between trips on the same imei.
+    _trip_end_dt = _parse_dt(body.get("trip_end") or "")
     try:
         incident = incidents_svc.create_incident(
             assignment_id=assignment_id,
@@ -1193,6 +1213,7 @@ def inline_create():
             location_id=location_id,
             notes=notes,
             reported_by=_caller_id(),
+            trip_end_at_report=_trip_end_dt,
         )
     except incidents_svc.IncidentError as exc:
         return jsonify({"error": str(exc)}), 400

@@ -843,17 +843,56 @@ def list_for_report(assignment_id: str | None,
 
     seen: dict[str, dict] = {}
 
+    # Primary discriminator: `trip_end_at_report` — the trip this
+    # incident was explicitly logged for. When the caller asks for a
+    # specific trip (trip_end given) we filter to incidents stamped
+    # with that exact trip_end. This avoids incidents from one trip
+    # bleeding into another trip's report on the same IMEI.
+    #
+    # Fallback (legacy rows without trip_end_at_report):
+    #   `reported_at <= cutoff` — coarse, but the only thing we have
+    #   for old incidents.
+    #
+    # When include_after_trip_end=True (preview / view refresh), we
+    # skip the trip filter entirely — the caller wants *all*
+    # incidents on the assignment/imei, regardless of which trip they
+    # were logged for. That's the case the preview card uses to show
+    # the live incident list.
+
+    def _matches(inc: dict) -> bool:
+        if include_after_trip_end:
+            return True
+        # Prefer the exact trip_end_at_report when it's set.
+        if inc.get("trip_end_at_report") is not None and trip_end is not None:
+            # Compare the ISO-normalised timestamps to avoid datetime
+            # precision drift between the DB and our Python objects.
+            try:
+                a = _utc(inc["trip_end_at_report"])
+                b = _utc(trip_end)
+                return a is not None and b is not None and a == b
+            except Exception:
+                return False
+        # Fallback for legacy rows without trip_end_at_report.
+        if cutoff is not None:
+            try:
+                rt = inc.get("reported_at")
+                if rt is None:
+                    return False
+                return _iso(rt) <= cutoff
+            except Exception:
+                return False
+        return True
+
     if assignment_id:
         try:
             builder = (_client().table("truck_incidents")
                        .select("*")
                        .eq("assignment_id", assignment_id))
-            if not include_after_trip_end and cutoff is not None:
-                builder = builder.lte("reported_at", cutoff)
             resp = builder.order("reported_at", desc=False).execute()
             for r in (resp.data or []):
                 inc = _row_to_incident(r)
-                seen[inc["id"]] = inc
+                if _matches(inc):
+                    seen[inc["id"]] = inc
         except Exception:
             log.exception("list_for_report: assignment query failed")
 
@@ -862,12 +901,11 @@ def list_for_report(assignment_id: str | None,
             builder = (_client().table("truck_incidents")
                        .select("*")
                        .eq("imei", imei))
-            if not include_after_trip_end and cutoff is not None:
-                builder = builder.lte("reported_at", cutoff)
             resp = builder.order("reported_at", desc=False).execute()
             for r in (resp.data or []):
                 inc = _row_to_incident(r)
-                seen.setdefault(inc["id"], inc)
+                if _matches(inc):
+                    seen.setdefault(inc["id"], inc)
         except Exception:
             log.exception("list_for_report: imei query failed")
 
