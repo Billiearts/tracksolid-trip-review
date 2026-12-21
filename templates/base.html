@@ -1013,9 +1013,9 @@
     // the modal (the previous version had a 30 s poller here AND a 60 s
     // poller for the pill = 2 requests per minute per tab).
     window.__ratelimitapply = (function () {
-      const modal      = document.getelementbyid('ratelimit-modal');
-      const modaltext  = document.getelementbyid('ratelimit-modal-text');
-      if (!modal || !modaltext) return function () {};
+      const modal     = document.getElementById('ratelimit-modal');
+      const modalText = document.getElementById('ratelimit-modal-text');
+      if (!modal || !modalText) return function () {};
 
       return function apply(state) {
         if (!state || !state.rate_limited) {
@@ -1029,11 +1029,11 @@
         if (limitedAt && limitedAt !== seen) {
           modalText.textContent =
             'Your Tracksolid Pro API quota for today has been used up. ' +
-            'The quota resets at ' + state.resets_AT + ' UTC.';
-          IF (TYPEOF MODAL.SHOWMODAL === 'FUNCTION' && !MODAL.OPEN) {
-            MODAL.SHOWMODAL();
+            'The quota resets at ' + (state.resets_at || '?') + ' UTC.';
+          if (typeof modal.showModal === 'function' && !modal.open) {
+            modal.showModal();
           }
-          SESSIONSTORAGE.SETITEM('RATELIMIT-MODAL-SEEN', LIMITEDAT);
+          sessionStorage.setItem('ratelimit-modal-seen', limitedAt);
         }
       };
     })();
