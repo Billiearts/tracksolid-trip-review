@@ -739,8 +739,7 @@
               or 'incidents_edit' in _incident_roles
               or 'incidents_manage_codes' in _incident_roles
               or 'incidents_manage_locations' in _incident_roles
-              or 'drivers_manage' in _incident_roles
-              or 'fuel_view' in _incident_roles %}
+              or 'drivers_manage' in _incident_roles %}
           <a href="{{ url_for('incidents.index') }}"
              class="topbar-link {{ 'active' if request.endpoint and request.endpoint.startswith('incidents.') else '' }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -752,19 +751,7 @@
             Incidents
           </a>
         {% endif %}
-        {% if session.get('role') in ('admin', 'super_admin') or 'fuel_view' in (session.get('extra_roles') or []) %}
-  <a href="{{ url_for('fuel.index') }}"
-     class="topbar-link {{ 'active' if request.endpoint and request.endpoint.startswith('fuel.') else '' }}">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M3 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"></path>
-      <path d="M3 21h12"></path>
-      <path d="M15 9h2a2 2 0 0 1 2 2v6a2 2 0 0 0 2 2 2 2 0 0 0 2-2V9l-3-3"></path>
-      <line x1="6" y1="8" x2="10" y2="8"></line>
-    </svg>
-    Fuel
-  </a>
-{% endif %}
+
         {% if 'trip_history_view' in (session.get('extra_roles') or [])
       or session.get('role') in ('admin', 'super_admin') %}
   <a href="{{ url_for('trip_history.index') }}"
@@ -936,6 +923,20 @@
       <form method="dialog">
         <button type="submit">OK, understood</button>
       </form>
+    </dialog>
+
+    <dialog id="idle-modal" class="ratelimit-modal" aria-labelledby="idle-title">
+      <h3 id="idle-title">Are you still there?</h3>
+      <p>
+        You've been inactive for 5 minutes. You'll be signed out in
+        <strong id="idle-countdown">60</strong> seconds.
+      </p>
+      <div style="display:flex; gap:0.5rem; justify-content:flex-end; margin-top:1rem;">
+        <button type="button" id="idle-logout-now"
+                style="background:#6b7280;">Sign out now</button>
+        <button type="button" id="idle-still-here"
+                style="background:#2b8a3e;">I'm still here</button>
+      </div>
     </dialog>
   {% endif %}
 
@@ -1110,6 +1111,113 @@
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden) poll();
       });
+    })();
+
+    // ---------------- idle logout (5 min inactivity) ----------------
+    //
+    // Industry-style idle timeout: after 5 minutes with no user
+    // activity, show a modal asking "are you still there?" with a
+    // 60-second countdown. If the user doesn't respond in time, or
+    // dismisses without confirming, POST to /auth/logout and redirect
+    // to the login page.
+    //
+    // Only runs when a session exists (the logout URL is rendered in
+    // the template, so an unauthenticated page has no idle timer).
+    (function () {
+      const IDLE_MS = 60 * 1000;        // 5 minutes
+      const GRACE_MS = 60 * 1000;           // 60 s to respond
+      const LOGOUT_URL = "{{ url_for('auth.logout') }}";
+      const LOGIN_URL = "{{ url_for('auth.login') }}";
+
+      // Only arm the timer on authenticated pages.
+      {% if not session.get('user_id') %}
+      return;
+      {% endif %}
+
+      const modal = document.getElementById('idle-modal');
+      const countEl = document.getElementById('idle-countdown');
+      if (!modal || !countEl) return;
+
+      let idleTimer = null;
+      let graceTimer = null;
+      let graceInterval = null;
+      let graceRemaining = 0;
+
+      function resetIdle() {
+        if (idleTimer) clearTimeout(idleTimer);
+        // If the modal is open, don't reset — the user has to respond.
+        if (!modal.hidden) return;
+        idleTimer = setTimeout(showIdlePrompt, IDLE_MS);
+      }
+
+      function showIdlePrompt() {
+        if (graceTimer || graceInterval) return;
+        graceRemaining = Math.floor(GRACE_MS / 1000);
+        countEl.textContent = String(graceRemaining);
+        modal.hidden = false;
+        modal.showModal && modal.showModal();
+        graceInterval = setInterval(function () {
+          graceRemaining -= 1;
+          countEl.textContent = String(Math.max(0, graceRemaining));
+          if (graceRemaining <= 0) {
+            doLogout();
+          }
+        }, 1000);
+      }
+
+      function dismissIdle() {
+        if (graceInterval) { clearInterval(graceInterval); graceInterval = null; }
+        if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
+        modal.hidden = true;
+        if (modal.open && modal.close) modal.close();
+      }
+
+      function doLogout() {
+        dismissIdle();
+        // POST to /auth/logout then redirect. Using a form POST keeps
+        // the logout on the server-side session-invalidation path
+        // (same behaviour as the menu's "Sign out" link).
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = LOGOUT_URL;
+        form.style.display = 'none';
+        document.body.appendChild(form);
+        form.submit();
+      }
+
+      function stillHere() {
+        // User confirmed — close modal, reset idle timer, refresh any
+        // page data that depends on the session.
+        dismissIdle();
+        resetIdle();
+      }
+
+      document.getElementById('idle-still-here')?.addEventListener(
+        'click', stillHere);
+      document.getElementById('idle-logout-now')?.addEventListener(
+        'click', doLogout);
+
+      // Reset idle on activity. Throttled: we only need to reset every
+      // few seconds, not on every mousemove.
+      let lastReset = 0;
+      function onActivity() {
+        const now = Date.now();
+        if (now - lastReset < 5000) return;
+        lastReset = now;
+        resetIdle();
+      }
+      ['mousemove', 'keydown', 'click', 'scroll', 'touchstart']
+        .forEach(function (ev) {
+          document.addEventListener(ev, onActivity, { passive: true });
+        });
+
+      // On tab focus, treat as activity (the user came back).
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) onActivity();
+      });
+
+      // Initial arm.
+      resetIdle();
     })();
 
   </script>

@@ -67,7 +67,13 @@ def _int_env(name: str, default: int, lo: int, hi: int) -> int:
 
 
 JOB_WORKERS          = _int_env("JOB_WORKERS", 4, 1, 32)
-POLL_INTERVAL_SEC    = 5
+# Idle backoff for the claim loop. A busy worker (jobs queued back to
+# back) re-polls at the short interval; an idle worker backs off to
+# POLL_MAX_SEC. The previous fixed 5 s poll was ~17k Supabase reads/day
+# per worker even with nothing to do — the single biggest source of
+# egress in the last billing cycle.
+POLL_INTERVAL_SEC    = 5      # after a claimed job / first idle poll
+POLL_MAX_SEC         = 30     # ceiling for idle backoff
 HEARTBEAT_INTERVAL_SEC = 30
 
 
@@ -379,6 +385,7 @@ def _run_loop():
     except Exception as exc:
         log.warning("job worker: startup requeue failed: %s", exc)
 
+    idle_wait = POLL_INTERVAL_SEC
     while not _stop_event.is_set():
         try:
             job = report_jobs.claim_next_queued_job()
@@ -387,8 +394,13 @@ def _run_loop():
             job = None
 
         if job is None:
-            _stop_event.wait(POLL_INTERVAL_SEC)
+            _stop_event.wait(idle_wait)
+            idle_wait = min(POLL_MAX_SEC, idle_wait * 2)
             continue
+
+        # Got a job — reset the backoff so a queue that's draining
+        # quickly is picked up at the short interval.
+        idle_wait = POLL_INTERVAL_SEC
 
         try:
             if job["kind"] == "preview":

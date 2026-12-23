@@ -178,7 +178,6 @@ from blueprints.admin      import bp as admin_bp
 from blueprints.live_fleet import bp as live_fleet_bp
 from blueprints.drivers    import bp as drivers_bp
 from blueprints.incidents  import bp as incidents_bp
-from blueprints.fuel       import bp as fuel_bp
 from blueprints.webhook    import bp as webhook_bp
 from blueprints import trip_history as trip_history_bp
 from blueprints import auto_release_admin as ar_admin_bp
@@ -193,7 +192,6 @@ app.register_blueprint(admin_bp)
 app.register_blueprint(live_fleet_bp)
 app.register_blueprint(drivers_bp)
 app.register_blueprint(incidents_bp)
-app.register_blueprint(fuel_bp)
 app.register_blueprint(webhook_bp)
 
 
@@ -508,7 +506,7 @@ def _refresh_computed_incidents(computed: dict) -> dict:
             trip_end=computed.get("trip_end"),
             include_after_trip_end=False,
         )
-    except exception:
+    except Exception:
         log.exception("_refresh_computed_incidents: refresh failed; "
                       "keeping snapshot incidents")
     return computed
@@ -2400,12 +2398,7 @@ def _start_worker():
     except Exception as exc:
         log.error("could not start auto-release sweeper: %s", exc)
 
-    # try:
-    #     from services.fuel_worker import start_fuel_worker
-    #     start_fuel_worker(interval_minutes=5)
-    #     log.info("fuel monitoring worker started")
-    # except Exception as exc:
-    #     log.error("could not start fuel worker: %s", exc)
+
 
     # Warm the device cache once on startup so the first user who opens
     # a page with a truck dropdown doesn't pay the Tracksolid round trip

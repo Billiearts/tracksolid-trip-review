@@ -167,9 +167,24 @@ def update_manual(report_id: str, manual,
 # Reads
 # ---------------------------------------------------------------------------
 
+# Columns the reports list actually renders. Deliberately excludes
+# computed_json and manual_json — those are the large JSONB blobs
+# (whole per-trip computed dicts, signatures). SELECT * pulled them
+# for every row in the list, and they were the bulk of the `reports`
+# egress in the last billing cycle. The report view / edit paths
+# still call get_full() (SELECT *) for the detail page.
+_LIST_COLUMNS = (
+    "id,truck_id,imei,driver_id,driver_name,status,filename,"
+    "queued_at,started_at,finished_at,error,"
+    "trip_start,trip_end,created_by,created_by_email,filesize_bytes"
+)
+
+
 def list_for(user_id: str | None, show_all: bool) -> list[dict]:
     client = admin_client()
-    query = client.table("reports").select("*").order("queued_at", desc=True)
+    query = (client.table("reports")
+             .select(_LIST_COLUMNS)
+             .order("queued_at", desc=True))
     if not show_all:
         if not user_id:
             return []

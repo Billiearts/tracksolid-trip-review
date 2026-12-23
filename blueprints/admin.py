@@ -35,7 +35,6 @@ _EXTRA_ROLE_KEYS = {
     "extra_drivers_edit":              "drivers_edit",
     "extra_drivers_assign":            "drivers_assign",
     "extra_drivers_report":            "drivers_report",
-    "extra_fuel_view":                 "fuel_view",
     "extra_trip_history_view":         "trip_history_view",
     "extra_drivers_override_trip":     "drivers_override_trip",
     # Incidents — five independent capabilities. Any of them grants

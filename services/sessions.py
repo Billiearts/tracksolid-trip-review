@@ -12,6 +12,8 @@ as the "Last login" column.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 from services.supabase_client import admin_client
@@ -21,6 +23,57 @@ log = logging.getLogger(__name__)
 
 
 _SESSION_TTL_DAYS = 30
+
+# --- In-process session cache -------------------------------------------
+# `load()` runs on every authenticated request (it's what @login_required
+# calls to verify the session row) — 84k Supabase reads in the last
+# billing cycle. A short per-process TTL cache cuts that sharply.
+#
+# Correctness notes:
+#   * TTL is 30 s: a revoked session keeps working for at most 30 s on
+#     this worker. delete() invalidates immediately (below), and the
+#     cache is per-process so another worker's cache isn't affected —
+#     acceptable for 30 s.
+#   * A cached row is still re-validated for `expires_at` on every hit,
+#     so an expired session never serves from cache.
+#   * The `last_seen_at` bump writes the new value into the cached row
+#     so the "last login" column stays accurate without a re-fetch.
+_SESSION_CACHE_TTL_SECONDS = 30.0
+_session_cache: dict[str, tuple[float, dict]] = {}
+_session_cache_lock = threading.Lock()
+
+
+def _cache_get(session_id: str) -> dict | None:
+    now = time.time()
+    with _session_cache_lock:
+        entry = _session_cache.get(session_id)
+        if entry is None:
+            return None
+        expires_at, row = entry
+        if now > expires_at:
+            _session_cache.pop(session_id, None)
+            return None
+        return row
+
+
+def _cache_put(session_id: str, row: dict) -> None:
+    with _session_cache_lock:
+        _session_cache[session_id] = (
+            time.time() + _SESSION_CACHE_TTL_SECONDS, row,
+        )
+        # Bound the cache — one entry per active session, but a long-
+        # lived process could accumulate expired entries if a session is
+        # never loaded again. Drop expired entries opportunistically.
+        if len(_session_cache) > 5000:
+            now = time.time()
+            for k in [k for k, (exp, _) in _session_cache.items()
+                      if now > exp]:
+                _session_cache.pop(k, None)
+
+
+def _cache_invalidate(session_id: str) -> None:
+    with _session_cache_lock:
+        _session_cache.pop(session_id, None)
 
 
 def _now() -> datetime:
@@ -52,6 +105,25 @@ def create(*, user_id: str, email: str, role: str,
 def load(session_id: str) -> dict | None:
     if not session_id:
         return None
+
+    # Fast path: serve from the in-process TTL cache when warm. Expiry
+    # is re-checked on every hit so an expired session never serves
+    # from cache (and the row is evicted).
+    cached = _cache_get(session_id)
+    if cached is not None:
+        expires_at = cached.get("expires_at")
+        if expires_at:
+            try:
+                exp = datetime.fromisoformat(
+                    str(expires_at).replace("Z", "+00:00"))
+                if exp < _now():
+                    _cache_invalidate(session_id)
+                    delete(session_id)
+                    return None
+            except ValueError:
+                pass
+        return cached
+
     client = admin_client()
     try:
         resp = (client.table("user_sessions")
@@ -73,6 +145,7 @@ def load(session_id: str) -> dict | None:
         try:
             exp = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
             if exp < _now():
+                _cache_invalidate(session_id)
                 delete(session_id)
                 return None
         except ValueError:
@@ -95,18 +168,24 @@ def load(session_id: str) -> dict | None:
             except ValueError:
                 pass
         if bump:
+            new_seen = _now().isoformat()
             client.table("user_sessions").update({
-                "last_seen_at": _now().isoformat(),
+                "last_seen_at": new_seen,
             }).eq("id", session_id).execute()
+            # Keep the cached row in sync so the next cache hit sees the
+            # fresh last_seen_at without a re-fetch.
+            row["last_seen_at"] = new_seen
     except Exception:
         log.debug("session load: last_seen bump failed for %s", session_id)
 
+    _cache_put(session_id, row)
     return row
 
 
 def delete(session_id: str) -> None:
     if not session_id:
         return
+    _cache_invalidate(session_id)
     try:
         admin_client().table("user_sessions").delete().eq(
             "id", session_id).execute()
@@ -121,7 +200,12 @@ def purge_expired() -> int:
                 .delete()
                 .lt("expires_at", cutoff)
                 .execute())
-        return len(resp.data or [])
+        rows = resp.data or []
+        for r in rows:
+            sid = r.get("id")
+            if sid:
+                _cache_invalidate(sid)
+        return len(rows)
     except Exception:
         log.exception("session purge failed")
         return 0
