@@ -9,7 +9,6 @@ if you also reconfigure Tracksolid to stop pushing here.
 from __future__ import annotations
 import logging
 import os
-import json
 from flask import Blueprint, request, jsonify
 
 log = logging.getLogger(__name__)

@@ -925,7 +925,8 @@
       </form>
     </dialog>
 
-    <dialog id="idle-modal" class="ratelimit-modal" aria-labelledby="idle-title">
+    <dialog id="idle-modal" class="ratelimit-modal" aria-labelledby="idle-title"
+            data-logout-url="{{ url_for('auth.logout') }}">
       <h3 id="idle-title">Are you still there?</h3>
       <p>
         You've been inactive for 5 minutes. You'll be signed out in
@@ -1124,19 +1125,17 @@
     // Only runs when a session exists (the logout URL is rendered in
     // the template, so an unauthenticated page has no idle timer).
     (function () {
-      const IDLE_MS = 60 * 1000;        // 5 minutes
-      const GRACE_MS = 60 * 1000;           // 60 s to respond
-      const LOGOUT_URL = "{{ url_for('auth.logout') }}";
-      const LOGIN_URL = "{{ url_for('auth.login') }}";
+      const IDLE_MS = 5 * 60 *  1000;            
+      const GRACE_MS = 60 * 1000;           
 
-      // Only arm the timer on authenticated pages.
-      {% if not session.get('user_id') %}
-      return;
-      {% endif %}
-
+      // The idle modal is only rendered when authenticated — if it's
+      // not in the DOM, we're on a logged-out page and there's nothing
+      // to arm.
       const modal = document.getElementById('idle-modal');
       const countEl = document.getElementById('idle-countdown');
       if (!modal || !countEl) return;
+
+      const LOGOUT_URL = modal.dataset.logoutUrl || '/logout';
 
       let idleTimer = null;
       let graceTimer = null;
@@ -1146,7 +1145,7 @@
       function resetIdle() {
         if (idleTimer) clearTimeout(idleTimer);
         // If the modal is open, don't reset — the user has to respond.
-        if (!modal.hidden) return;
+        if (modal.open) return;
         idleTimer = setTimeout(showIdlePrompt, IDLE_MS);
       }
 
@@ -1155,7 +1154,9 @@
         graceRemaining = Math.floor(GRACE_MS / 1000);
         countEl.textContent = String(graceRemaining);
         modal.hidden = false;
-        modal.showModal && modal.showModal();
+        if (typeof modal.showModal === 'function' && !modal.open) {
+          modal.showModal();
+        }
         graceInterval = setInterval(function () {
           graceRemaining -= 1;
           countEl.textContent = String(Math.max(0, graceRemaining));
@@ -1174,15 +1175,12 @@
 
       function doLogout() {
         dismissIdle();
-        // POST to /auth/logout then redirect. Using a form POST keeps
-        // the logout on the server-side session-invalidation path
-        // (same behaviour as the menu's "Sign out" link).
-        const form = document.createElement('form');
-        form.method = 'POST';
-        form.action = LOGOUT_URL;
-        form.style.display = 'none';
-        document.body.appendChild(form);
-        form.submit();
+        // Navigate to the logout route. Using window.location works
+        // for a GET-only logout route (which is what the nav's Sign
+        // out link uses); if the route accepts POST too, the form
+        // POST below works as well. We use the navigation because
+        // it's a single line and can't 405.
+        window.location.href = LOGOUT_URL;
       }
 
       function stillHere() {
