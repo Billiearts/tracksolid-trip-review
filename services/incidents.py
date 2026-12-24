@@ -839,7 +839,6 @@ def list_for_report(assignment_id: str | None,
     """List incidents for a report."""
     if trip_end is None and not include_after_trip_end:
         return []
-    cutoff = _iso(trip_end) if trip_end is not None else None
 
     seen: dict[str, dict] = {}
 
@@ -893,7 +892,13 @@ def list_for_report(assignment_id: str | None,
         except Exception:
             log.exception("list_for_report: assignment query failed")
 
-    if imei:
+    # Only fall back to the IMEI query when no assignment resolved.
+    # When an assignment does resolve, every incident for that trip
+    # carries its assignment_id — the imei query would only add
+    # incidents from *other* assignments / unassigned rows on the
+    # same truck, which the strict trip filter drops anyway. That
+    # makes the second query pure wasted egress.
+    if imei and not assignment_id:
         try:
             builder = (_client().table("truck_incidents")
                        .select("*")
@@ -927,10 +932,9 @@ def list_recent(*,
     limit = max(1, min(2000, int(limit or 200)))
     offset = max(0, int(offset or 0))
 
-    builder = (_client().table("truck_incidents").select("*"))
-    if return_total:
-        builder = (_client().table("truck_incidents")
-                   .select("*", count="exact"))
+    builder = (_client().table("truck_incidents")
+               .select("*", count="exact") if return_total
+               else _client().table("truck_incidents").select("*"))
 
     if truck_id:
         builder = builder.eq("truck_id", truck_id)

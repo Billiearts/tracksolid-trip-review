@@ -335,52 +335,7 @@
   }
   document.querySelectorAll('.tyre-picker').forEach(initTyrePicker);
 
-  // -------------------------------------------------------------------
-  // Breakdown issue typeahead
-  // -------------------------------------------------------------------
-  const issueInput = document.getElementById('issue-code');
-  const issueList  = document.getElementById('issue-options');
-  let issueTimer = null;
 
-  async function searchIssues(q) {
-    try {
-      const r = await fetch(
-        "{{ url_for('incidents.api_breakdown_issues') }}?q="
-        + encodeURIComponent(q || ''));
-      const rows = await r.json();
-      if (!rows.length) {
-        issueList.innerHTML = '<li style="padding:0.5rem 0.8rem;'
-          + 'color:#8a8f98;">No matches.</li>';
-      } else {
-        issueList.innerHTML = rows.map(r =>
-          '<li data-code="' + r.code + '"'
-          + ' style="padding:0.45rem 0.8rem;cursor:pointer;'
-          + 'border-bottom:1px solid #eef2f8;font-size:0.86rem;">'
-          + '<code>' + r.code + '</code> — ' + r.label + '</li>'
-        ).join('');
-      }
-      issueList.hidden = false;
-    } catch (e) { /* aborted */ }
-  }
-
-    if (issueInput) {
-    issueInput.addEventListener('input', () => {
-      clearTimeout(issueTimer);
-      issueTimer = setTimeout(() => searchIssues(issueInput.value), 200);
-    });
-    issueInput.addEventListener('focus', () => searchIssues(issueInput.value));
-    issueList.addEventListener('click', (ev) => {
-      const li = ev.target.closest('li[data-code]');
-      if (!li) return;
-      issueInput.value = li.dataset.code;
-      issueList.hidden = true;
-    });
-    document.addEventListener('click', (ev) => {
-      if (!issueList.contains(ev.target) && ev.target !== issueInput) {
-        issueList.hidden = true;
-      }
-    });
-  }
 
   // -------------------------------------------------------------------
   // Out-of-fuel: sync event-row count to quantity input
@@ -420,13 +375,14 @@
   // -------------------------------------------------------------------
   // Breakdown pairs — "+ Add another / × Remove" (client-side only;
   // all pairs submit together, server creates N rows in one batch).
+  //
+  // Delegated on the document so it works for every breakdown picker
+  // on the page (preview inline pickers + the report form). Scoped
+  // to the picker that contains the clicked button so multiple
+  // pickers don't interfere.
   // -------------------------------------------------------------------
   (function () {
-    var container = document.getElementById('breakdown-pairs');
-    var addBtn    = document.getElementById('breakdown-add-pair');
-    if (!container || !addBtn) return;
-
-    function refreshRemoveVisibility() {
+    function refreshRemoveVisibility(container) {
       var pairs = container.querySelectorAll('.breakdown-pair');
       pairs.forEach(function (pair, idx) {
         var rm = pair.querySelector('.breakdown-pair-remove');
@@ -435,29 +391,39 @@
       });
     }
 
-    addBtn.addEventListener('click', function (ev) {
-      ev.preventDefault();
-      var first = container.querySelector('.breakdown-pair');
-      if (!first) return;
-      var clone = first.cloneNode(true);
-      clone.querySelectorAll('select').forEach(function (s) { s.value = ''; });
-      container.appendChild(clone);
-      refreshRemoveVisibility();
+    document.addEventListener('click', function (ev) {
+      var addBtn = ev.target.closest && ev.target.closest('.breakdown-add-pair');
+      if (addBtn) {
+        ev.preventDefault();
+        var container = addBtn.closest('.breakdown-pairs');
+        if (!container) return;
+        var first = container.querySelector('.breakdown-pair');
+        if (!first) return;
+        var clone = first.cloneNode(true);
+        clone.querySelectorAll('select').forEach(function (s) { s.value = ''; });
+        container.appendChild(clone);
+        refreshRemoveVisibility(container);
+        return;
+      }
+
+      var rm = ev.target.closest && ev.target.closest('.breakdown-pair-remove');
+      if (rm) {
+        ev.preventDefault();
+        var pair = rm.closest('.breakdown-pair');
+        if (!pair) return;
+        var cont = pair.closest('.breakdown-pairs');
+        if (!cont) return;
+        // Never remove the last remaining pair.
+        if (cont.querySelectorAll('.breakdown-pair').length <= 1) return;
+        pair.remove();
+        refreshRemoveVisibility(cont);
+      }
     });
 
-    container.addEventListener('click', function (ev) {
-      var rm = ev.target.closest('.breakdown-pair-remove');
-      if (!rm) return;
-      ev.preventDefault();
-      var pair = rm.closest('.breakdown-pair');
-      if (!pair) return;
-      // Never remove the last remaining pair.
-      if (container.querySelectorAll('.breakdown-pair').length <= 1) return;
-      pair.remove();
-      refreshRemoveVisibility();
+    // Initial pass for every picker already in the DOM.
+    document.querySelectorAll('.breakdown-pairs').forEach(function (c) {
+      refreshRemoveVisibility(c);
     });
-
-    refreshRemoveVisibility();
   })();
 })();
 </script>

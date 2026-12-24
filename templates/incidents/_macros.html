@@ -138,17 +138,14 @@
         </option>
       {% endfor %}
     </select>
-    {% set _roles = session.get('extra_roles') or [] %}
-    {% if session.get('role') in ('admin', 'super_admin')
-          or 'incidents_manage_locations' in _roles %}
-    {% endif %}
+
   </div>
 {%- endmacro %}
 
 
 {# Multi-entry breakdown picker. #}
 {% macro breakdown_pair_picker(breakdown_issues, locations) -%}
-  <div class="breakdown-pairs" id="breakdown-pairs">
+  <div class="breakdown-pairs">
     <div class="breakdown-pair"
          style="padding:0.65rem 0.75rem;margin-bottom:0.55rem;
                 background:#f7f9fb;border:1px solid #e2e6ea;
@@ -180,11 +177,11 @@
         </button>
       </div>
     </div>
-  </div>
-  <div style="margin-top:0.25rem;">
-    <button type="button" class="btn-edit" id="breakdown-add-pair">
-      + Add another breakdown
-    </button>
+    <div style="margin-top:0.25rem;">
+      <button type="button" class="btn-edit breakdown-add-pair">
+        + Add another breakdown
+      </button>
+    </div>
   </div>
   <p class="muted" style="font-size:0.78rem;margin:0.5rem 0 0;">
     Each entry becomes its own incident record. Use

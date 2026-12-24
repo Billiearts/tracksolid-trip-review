@@ -45,7 +45,7 @@ bp = Blueprint("incidents", __name__, url_prefix="/incidents")
 # Access helpers
 # ---------------------------------------------------------------------------
 
-_LEGACY_VIEW_ROLES = ("drivers_manage", "fuel_view")
+_LEGACY_VIEW_ROLES = ("drivers_manage",)
 
 
 def _is_admin() -> bool:
@@ -643,6 +643,24 @@ def index():
     if page > total_pages:
         page = total_pages
         offset = (page - 1) * per_page
+        # Re-fetch the rows for the clamped page — the first fetch
+        # used the out-of-range offset and came back empty, which
+        # left the table showing "no results" while the counter
+        # showed the real total.
+        if driver_id == "__no_match__":
+            rows = []
+        else:
+            rows, total = incidents_svc.list_recent(
+                truck_id=truck_q or None,
+                driver_id=driver_id,
+                incident_type=(itype if itype in incidents_svc.INCIDENT_TYPES else None),
+                location_id=(location_id or None),
+                begin=begin,
+                end=end,
+                limit=per_page,
+                offset=offset,
+                return_total=True,
+            )
 
     identities = _resolve_identities_batch(rows)
     for r in rows:

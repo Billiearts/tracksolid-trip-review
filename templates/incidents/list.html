@@ -208,14 +208,15 @@
   {% endif %}
 
   {# ---- Pagination + per-page selector ---- #}
-  {% set _base_args = {
-       'truck': filters.truck,
-       'driver': filters.driver,
-       'type': filters.type,
-       'location_id': filters.location_id,
-       'begin': filters.begin,
-       'end': filters.end,
-     } %}
+  {# Only include filters that are actually set — so the pagination
+     URLs don't carry `truck=&driver=…` noise. #}
+  {% set _base_args = {} %}
+  {% if filters.truck %}{% set _ = _base_args.update({'truck': filters.truck}) %}{% endif %}
+  {% if filters.driver %}{% set _ = _base_args.update({'driver': filters.driver}) %}{% endif %}
+  {% if filters.type %}{% set _ = _base_args.update({'type': filters.type}) %}{% endif %}
+  {% if filters.location_id %}{% set _ = _base_args.update({'location_id': filters.location_id}) %}{% endif %}
+  {% if filters.begin %}{% set _ = _base_args.update({'begin': filters.begin}) %}{% endif %}
+  {% if filters.end %}{% set _ = _base_args.update({'end': filters.end}) %}{% endif %}
   <div style="display:flex;justify-content:space-between;align-items:center;
               flex-wrap:wrap;gap:0.75rem;margin-top:1rem;">
     <div class="muted" style="font-size:0.85rem;">

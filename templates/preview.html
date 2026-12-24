@@ -43,6 +43,7 @@
     {% set h   = c.history %}
     {% set y   = c.yard %}
     {% set m   = manual or {} %}
+    {% set back_url = url_for('preview_job_show', job_id=job_id) if job_id else url_for('reports') %}
 
     {% set display_driver_id   = resolved_driver_id
                                  or (computed.driver_id if computed else None)
@@ -129,7 +130,6 @@
           Trip {{ current_index + 1 }} of {{ reports | length }}
           {% if view_mode %} — pick a trip to view / edit{% endif %}
         </label>
-        {% set back_url = url_for('preview_job_show', job_id=job_id) if job_id else url_for('reports') %}
         <select id="trip-select" data-base-url="{{ base_url }}"
                 onchange="if(window.__saveCurrentTripMeta){window.__saveCurrentTripMeta();}window.location.href=this.dataset.baseUrl + '?trip=' + this.value;">
           {% for r in reports %}
@@ -1676,6 +1676,8 @@
         wrap.hidden = !wrap.hidden;
       });
 
+
+
       function bindPickersIn(root) {
         if (!root) return;
 
@@ -1747,6 +1749,58 @@
           qtyInput.addEventListener('change', rebuild);
         });
       }
+      // ---- Breakdown pairs: "+ Add another breakdown" / "× Remove" ----
+      // Delegated so it works for every breakdown picker on the
+      // preview page (inline-add picker, add-another-incident picker,
+      // and the edit forms inside editable_incidents).
+      (function () {
+        function refreshRemoveVisibility(container) {
+          var pairs = container.querySelectorAll('.breakdown-pair');
+          pairs.forEach(function (pair, idx) {
+            var rm = pair.querySelector('.breakdown-pair-remove');
+            if (rm) rm.style.display = (pairs.length > 1 && idx > 0)
+                                        ? '' : 'none';
+          });
+        }
+
+        document.addEventListener('click', function (ev) {
+          var addBtn = ev.target.closest && ev.target.closest('.breakdown-add-pair');
+          if (addBtn) {
+            ev.preventDefault();
+            // The "+ Add another" button lives in a sibling div just
+            // after the .breakdown-pairs container (not inside it), so
+            // find the container via the previous element sibling.
+            var container = addBtn.parentElement
+              ? addBtn.parentElement.previousElementSibling : null;
+            if (!container || !container.classList.contains('breakdown-pairs')) {
+              container = addBtn.closest('.breakdown-pairs');
+            }
+            if (!container) return;
+            var first = container.querySelector('.breakdown-pair');
+            if (!first) return;
+            var clone = first.cloneNode(true);
+            clone.querySelectorAll('select').forEach(function (s) { s.value = ''; });
+            container.appendChild(clone);
+            refreshRemoveVisibility(container);
+            return;
+          }
+          var rm = ev.target.closest && ev.target.closest('.breakdown-pair-remove');
+          if (rm) {
+            ev.preventDefault();
+            var pair = rm.closest('.breakdown-pair');
+            if (!pair) return;
+            var cont = pair.closest('.breakdown-pairs');
+            if (!cont) return;
+            if (cont.querySelectorAll('.breakdown-pair').length <= 1) return;
+            pair.remove();
+            refreshRemoveVisibility(cont);
+          }
+        });
+
+        document.querySelectorAll('.breakdown-pairs').forEach(function (c) {
+          refreshRemoveVisibility(c);
+        });
+      })();
 
       // ---- Auto-save for incident edit forms --------------------------
       (function () {
