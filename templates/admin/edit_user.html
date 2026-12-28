@@ -135,6 +135,13 @@
           Trip history viewer (Completed trips page)
         </label>
 
+        <label style="display:flex; align-items:center; gap:0.5rem; font-size:0.9rem; cursor:pointer; margin-bottom:0.35rem;">
+          <input type="checkbox" name="extra_dashboard_view"
+                 {% if 'dashboard_view' in (user.extra_roles or []) %}checked{% endif %}>
+          Dashboard access
+          <span class="muted" style="font-size:0.8rem;">(land on the dashboard after login)</span>
+        </label>
+
         <div style="border-top:1px solid #eee; margin:0.5rem 0; padding-top:0.5rem;"></div>
 
         <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.9rem;cursor:pointer;margin-bottom:0.35rem;">

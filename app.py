@@ -179,6 +179,7 @@ from blueprints.live_fleet import bp as live_fleet_bp
 from blueprints.drivers    import bp as drivers_bp
 from blueprints.incidents  import bp as incidents_bp
 from blueprints.webhook    import bp as webhook_bp
+from blueprints.dashboard  import bp as dashboard_bp
 from blueprints import trip_history as trip_history_bp
 from blueprints import auto_release_admin as ar_admin_bp
 from blueprints import probe as probe_bp
@@ -193,6 +194,7 @@ app.register_blueprint(live_fleet_bp)
 app.register_blueprint(drivers_bp)
 app.register_blueprint(incidents_bp)
 app.register_blueprint(webhook_bp)
+app.register_blueprint(dashboard_bp)
 
 
 try:

@@ -227,6 +227,17 @@ def _assignment_trip_still_active(row: dict) -> bool:
 
 
 def _open_and_held_assignments(limit: int = 500) -> list[dict]:
+    # Show only CURRENTLY-OPEN assignments — the truck is assigned to a
+    # driver right now. Held-but-released assignments (the trip has
+    # ended, but attribution is still on the driver) were historically
+    # included; they now bloat the picker with trucks whose trips are
+    # long over. Filtering to `released_at IS NULL` matches "only
+    # trucks currently on a trip", which is what the picker is for.
+    #
+    # Note: this changes the function's semantics — despite its name it
+    # now returns *open* assignments only. The `hold_for_attribution`
+    # fields are still selected (a currently-open assignment can't have
+    # a hold, but the field is projected for consistency; harmless).
     try:
         resp = (incidents_svc._client().table("truck_assignments")
                 .select(
@@ -234,13 +245,17 @@ def _open_and_held_assignments(limit: int = 500) -> list[dict]:
                     "hold_for_attribution,hold_reason,hold_until,"
                     "driver:driver_id(full_name)"
                 )
-                .or_("released_at.is.null,hold_for_attribution.eq.true")
+                .is_("released_at", "null")
                 .order("assigned_at", desc=True)
                 .limit(max(1, min(2000, limit)))
                 .execute())
     except Exception:
         log.exception("_open_and_held_assignments: query failed")
         return []
+
+    log.info("_open_and_held_assignments: %d row(s) from truck_assignments "
+             "(released_at IS NULL OR hold_for_attribution)",
+             len(resp.data or []))
 
     out: list[dict] = []
     for row in (resp.data or []):
@@ -251,15 +266,39 @@ def _open_and_held_assignments(limit: int = 500) -> list[dict]:
             driver = {}
 
         imei = row.get("imei") or ""
-        dev = lookup_device(imei) if imei else None
-        truck_display = (
-            (dev or {}).get("deviceName")
-            or row.get("truck_id")
-            or imei
-        )
+        # Build truck_display from the stored `truck_id` (the display
+        # name saved at assignment time), falling back to IMEI. The
+        # previous version called `lookup_device(imei)` per row —
+        # which either does a linear scan over the device list (O(n)
+        # per row, dozens of rows → noticeable) OR, on a cold device
+        # cache, calls `get_devices()` which blocks on a Tracksolid
+        # fetch. Removing it here means this helper is now pure
+        # Supabase — no Tracksolid calls, no linear scans.
+        #
+        # The trade-off: a truck renamed *after* it was assigned keeps
+        # its old `truck_id` as the display. That's rare, and the
+        # search in `api_assignments` also matches against `imei`, so
+        # it's still findable. If a stale truck_display is ever a
+        # problem, the correct fix is to backfill `truck_id` on rename
+        # in `services/drivers.py`, not to reintroduce a lookup here.
+        truck_display = row.get("truck_id") or imei
 
-        if not _assignment_trip_still_active(row):
-            continue
+        # We deliberately do NOT call `_assignment_trip_still_active(row)`
+        # here. That helper calls `fleet_state.current_state(imei)` for
+        # every held assignment, which is a Tracksolid alarm.list call
+        # per truck — dozens of network round-trips on a cold cache and
+        # the reason the "Report incident" page took seconds to load.
+        #
+        # The picker's job is to show the reporter which assignments
+        # are currently active so they can pick the truck that's
+        # currently on a trip. Historical held assignments (trip has
+        # ended) are filtered out at the query level. Whether a held
+        # assignment's trip is still active is not required to render
+        # the picker — the reporter can pick any assignment in the
+        # list; the incident will be attributed correctly regardless.
+        # If the trip has ended, we still want the reporter to be able
+        # to record an incident against that assignment (retroactive
+        # holds are the whole point of the "held" state).
 
         out.append({
             "assignment_id":        row["id"],

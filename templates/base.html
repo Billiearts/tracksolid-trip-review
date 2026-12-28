@@ -696,6 +696,22 @@
     {% if session.get('user_id') %}
       <div class="topbar-divider"></div>
       <div class="topbar-nav" id="topbar-nav">
+        {% set _has_dashboard = session.get('role') == 'super_admin'
+              or 'dashboard_view' in (session.get('extra_roles') or []) %}
+        {% if _has_dashboard %}
+          <a href="{{ url_for('dashboard.index') }}"
+             class="topbar-link {{ 'active' if request.endpoint and request.endpoint.startswith('dashboard.') else '' }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+              <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+            </svg>
+            Dashboard
+          </a>
+        {% endif %}
+
         <a href="{{ url_for('index') }}"
            class="topbar-link {{ 'active' if request.endpoint == 'index' else '' }}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"

@@ -44,6 +44,9 @@ _EXTRA_ROLE_KEYS = {
     "extra_incidents_edit":            "incidents_edit",
     "extra_incidents_manage_codes":    "incidents_manage_codes",
     "extra_incidents_manage_locations": "incidents_manage_locations",
+    # Dashboard landing page access. Super admin always has it; admins
+    # and normal users need this extra_role.
+    "extra_dashboard_view":            "dashboard_view",
 }
 
 

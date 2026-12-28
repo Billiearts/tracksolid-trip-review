@@ -1,0 +1,585 @@
+{% extends "base.html" %}
+{% block body_class %}wide{% endblock %}
+
+{% block heading %}Dashboard{% endblock %}
+
+{% block head %}
+  <style>
+    /* ---- KPI strip ----------------------------------------------- */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1.5rem;
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 1.1rem 1.15rem;
+      text-align: center;
+    }
+    .kpi .kpi-label {
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-3);
+    }
+    .kpi .kpi-value {
+      font-size: 2.2rem;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.05;
+      margin: 0.2rem 0 0.25rem;
+      font-variant-numeric: tabular-nums;
+      min-height: 2.3rem;
+    }
+    .kpi .kpi-value.skeleton {
+      color: var(--line);
+      letter-spacing: 0.05em;
+    }
+    .kpi .kpi-sub {
+      font-size: 0.76rem;
+      color: var(--ink-3);
+    }
+
+    /* ---- Detail cards -------------------------------------------- */
+    .dash-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1rem;
+      align-items: start;
+      margin-bottom: 1.5rem;
+    }
+    .dash-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 1rem 1.15rem;
+    }
+    .dash-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 0.75rem;
+    }
+    .dash-card-head .dash-card-title {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--brand);
+    }
+    .dash-card-head .dash-card-link {
+      font-size: 0.78rem;
+      color: var(--brand);
+      text-decoration: none;
+    }
+    .dash-card-head .dash-card-link:hover { text-decoration: underline; }
+
+    .dash-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+    .dash-table th {
+      text-align: left;
+      font-weight: 600;
+      color: var(--ink-3);
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 0.35rem 0.5rem 0.35rem 0;
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    .dash-table td {
+      padding: 0.45rem 0.5rem 0.45rem 0;
+      border-bottom: 1px solid var(--line-2);
+      vertical-align: middle;
+    }
+    .dash-table tr:last-child td { border-bottom: none; }
+    .dash-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .dash-table .dim { color: var(--ink-3); font-size: 0.78rem; }
+
+    /* Breakdown chip grid — incidents by type */
+    .chip-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0.5rem;
+      margin-top: 0.75rem;
+    }
+    .chip {
+      background: #fafbfc;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 0.55rem 0.7rem;
+      text-align: center;
+    }
+    .chip .chip-num {
+      font-size: 1.3rem;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+    .chip .chip-label {
+      font-size: 0.68rem;
+      color: var(--ink-3);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-top: 0.15rem;
+    }
+
+    /* Loading state */
+    .is-loading .kpi-value::after { content: '…'; }
+    .loading-note {
+      font-size: 0.78rem;
+      color: var(--ink-3);
+      text-align: center;
+      margin-top: 0.5rem;
+    }
+    .loading-note[hidden] { display: none; }
+
+        /* ---- Incidents tile ----------------------------------------- */
+    .incidents-tile .incidents-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 0.5rem;
+    }
+    .incidents-tile .incidents-total {
+      font-size: 1.6rem;
+      font-weight: 700;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+    .incidents-tile .incidents-total-sub {
+      font-size: 0.78rem;
+      color: var(--ink-3);
+      margin-left: 0.35rem;
+      font-weight: 400;
+    }
+    .incidents-tile .incidents-sub {
+      display: flex;
+      gap: 0.7rem;
+      flex-wrap: wrap;
+      font-size: 0.78rem;
+      color: var(--ink-3);
+      margin-bottom: 0.75rem;
+    }
+    .incidents-tile .incidents-sub strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .incidents-tile .incidents-list {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+    .incidents-tile .incidents-list th {
+      text-align: left;
+      font-weight: 600;
+      color: var(--ink-3);
+      font-size: 0.66rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 0.3rem 0.5rem 0.3rem 0;
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    .incidents-tile .incidents-list td {
+      padding: 0.4rem 0.5rem 0.4rem 0;
+      border-bottom: 1px solid var(--line-2);
+      vertical-align: top;
+    }
+    .incidents-tile .incidents-list tr:last-child td { border-bottom: none; }
+    .incidents-tile .incidents-list .num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .incidents-tile .incidents-list .dim { color: var(--ink-3); font-size: 0.78rem; }
+
+    .incident-badge {
+      display: inline-block;
+      font-size: 0.66rem;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+    .incident-badge.accident      { background: #fde7e7; color: #a02525; }
+    .incident-badge.breakdown     { background: #f0f2f5; color: #4b5563; }
+    .incident-badge.out_of_fuel   { background: #f0f2f5; color: #4b5563; }
+    .incident-badge.tyres_damaged { background: #f0f2f5; color: #4b5563; }
+  </style>
+{% endblock %}
+
+{% block content %}
+
+  {# ============ KPI strip ============ #}
+  <div class="kpi-strip" id="kpi-strip">
+
+    <div class="kpi" data-kpi="trucks_on_trip">
+      <div class="kpi-label">Trucks on trip</div>
+      <div class="kpi-value" data-field="on_trip">
+        {%- if payload.trucks_on_trip.ready -%}
+          {{ payload.trucks_on_trip.on_trip }}
+        {%- else -%}<span class="skeleton">···</span>{%- endif -%}
+      </div>
+      <div class="kpi-sub" data-field="total">
+        {% if payload.trucks_on_trip.ready %}
+          of {{ payload.trucks_on_trip.total }} Trucks
+        {% else %}loading…{% endif %}
+      </div>
+    </div>
+
+    <div class="kpi" data-kpi="drivers">
+      <div class="kpi-label">Drivers assigned</div>
+      <div class="kpi-value" data-field="assigned">
+        {%- if payload.drivers.ready -%}
+          {{ payload.drivers.assigned }}
+        {%- else -%}<span class="skeleton">···</span>{%- endif -%}
+      </div>
+      <div class="kpi-sub" data-field="total">
+        {% if payload.drivers.ready %}
+          of {{ payload.drivers.total }} drivers
+        {% else %}loading…{% endif %}
+      </div>
+    </div>
+
+    <div class="kpi" data-kpi="incidents_today">
+      <div class="kpi-label">Incidents today</div>
+      <div class="kpi-value" data-field="total">
+        {%- if payload.incidents_today.ready -%}
+          {{ payload.incidents_today.total }}
+        {%- else -%}<span class="skeleton">···</span>{%- endif -%}
+      </div>
+      <div class="kpi-sub">
+        {% if payload.incidents_today.ready %}
+          {{ payload.incidents_today.by_type.accident }} acc ·
+          {{ payload.incidents_today.by_type.breakdown }} brk ·
+          {{ payload.incidents_today.by_type.out_of_fuel }} fuel ·
+          {{ payload.incidents_today.by_type.tyres_damaged }} tyre
+        {% else %}loading…{% endif %}
+      </div>
+    </div>
+
+    {% if payload.reports_today is defined %}
+      <div class="kpi" data-kpi="reports_today">
+        <div class="kpi-label">Reports today</div>
+        <div class="kpi-value" data-field="total">
+          {%- if payload.reports_today.ready -%}
+            {{ payload.reports_today.total }}
+          {%- else -%}<span class="skeleton">···</span>{%- endif -%}
+        </div>
+        <div class="kpi-sub">
+          {% if payload.reports_today.ready %}
+            {{ payload.reports_today.done }} done · {{ payload.reports_today.failed }} failed
+          {% else %}loading…{% endif %}
+        </div>
+      </div>
+    {% endif %}
+
+    {% if payload.users is defined %}
+      <div class="kpi" data-kpi="users">
+        <div class="kpi-label">Users</div>
+        <div class="kpi-value" data-field="total">
+          {%- if payload.users.ready -%}
+            {{ payload.users.total }}
+          {%- else -%}<span class="skeleton">···</span>{%- endif -%}
+        </div>
+        <div class="kpi-sub">
+          {% if payload.users.ready %}
+            {{ payload.users.by_role.super_admin }} super ·
+            {{ payload.users.by_role.admin }} admin ·
+            {{ payload.users.by_role.user }} user
+          {% else %}loading…{% endif %}
+        </div>
+      </div>
+    {% endif %}
+
+  </div>
+
+  <p class="loading-note" id="loading-note" {% if payload.all_ready %}hidden{% endif %}>
+    Loading dashboard data…
+  </p>
+
+  {# ============ Detail cards ============ #}
+  <div class="dash-grid">
+
+    {# Trucks currently inside the TRIP TIME fence #}
+    <div class="dash-card" data-card="trucks_on_trip">
+      <div class="dash-card-head">
+        <div class="dash-card-title">Trucks on trip - recently started</div>
+      </div>
+      <table class="dash-table" id="trucks-table">
+        <thead>
+          <tr><th>Truck</th><th class="num">Entered (UTC)</th></tr>
+        </thead>
+        <tbody>
+          {% if payload.trucks_on_trip.ready and payload.trucks_on_trip.recent_entries %}
+            {% for e in payload.trucks_on_trip.recent_entries %}
+              <tr>
+                <td>{{ e.truck_id }}</td>
+                <td class="num">
+                  {{ e.entered_at.strftime('%Y-%m-%d %H:%M') if e.entered_at else '' }}
+                </td>
+              </tr>
+            {% endfor %}
+          {% elif payload.trucks_on_trip.ready %}
+            <tr><td colspan="2" class="dim">No trucks currently on a trip.</td></tr>
+          {% else %}
+            <tr><td colspan="2" class="dim">Loading…</td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+
+    {# Incidents today — detailed tile #}
+    <div class="dash-card incidents-tile" data-card="incidents_today"
+         style="grid-column: span 2;">
+      <div class="dash-card-head">
+        <div class="dash-card-title">Incidents today</div>
+        <a class="dash-card-link" href="{{ url_for('incidents.index') }}">All incidents →</a>
+      </div>
+
+      <div class="incidents-head">
+        <div>
+          <span class="incidents-total" data-field="total">
+            {%- if payload.incidents_today.ready -%}
+              {{ payload.incidents_today.total }}
+            {%- else -%}…{%- endif -%}
+          </span>
+          <span class="incidents-total-sub">logged today</span>
+        </div>
+      </div>
+
+      <div class="incidents-sub">
+        <span><strong data-field="accident">{{ payload.incidents_today.by_type.accident }}</strong> accident</span>
+        <span><strong data-field="breakdown">{{ payload.incidents_today.by_type.breakdown }}</strong> breakdown</span>
+        <span><strong data-field="out_of_fuel">{{ payload.incidents_today.by_type.out_of_fuel }}</strong> out of fuel</span>
+        <span><strong data-field="tyres_damaged">{{ payload.incidents_today.by_type.tyres_damaged }}</strong> tyres</span>
+        {% if payload.incidents_today.by_severity.major or payload.incidents_today.by_severity.minor %}
+          <span style="margin-left: 0.6rem;">
+            <strong data-field="major">{{ payload.incidents_today.by_severity.major }}</strong> major /
+            <strong data-field="minor">{{ payload.incidents_today.by_severity.minor }}</strong> minor
+          </span>
+        {% endif %}
+      </div>
+
+      <table class="incidents-list" id="incidents-table">
+        <thead>
+          <tr>
+            <th>Type</th>
+            <th>Detail</th>
+            <th>Location</th>
+            <th class="num">Time (UTC)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% if payload.incidents_today.ready and payload.incidents_today.recent %}
+            {% for r in payload.incidents_today.recent %}
+              <tr>
+                <td>
+                  <span class="incident-badge {{ r.incident_type }}">
+                    {{ r.incident_type|replace('_', ' ') }}
+                  </span>
+                </td>
+                <td>{{ r.detail }}</td>
+                <td>{{ r.location_text or r.truck_id or '—' }}</td>
+                <td class="num">
+                  {{ r.reported_at.strftime('%H:%M') if r.reported_at else '' }}
+                </td>
+              </tr>
+            {% endfor %}
+          {% elif payload.incidents_today.ready %}
+            <tr><td colspan="4" class="dim">No incidents logged today.</td></tr>
+          {% else %}
+            <tr><td colspan="4" class="dim">Loading…</td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+
+    {# Drivers assigned #}
+    <div class="dash-card" data-card="drivers">
+      <div class="dash-card-head">
+        <div class="dash-card-title">Assigned Drivers</div>
+        <a class="dash-card-link" href="{{ url_for('drivers.index') }}">All drivers →</a>
+      </div>
+      <table class="dash-table" id="drivers-table">
+        <thead>
+          <tr><th>Driver</th><th>Truck</th></tr>
+        </thead>
+        <tbody>
+          {% if payload.drivers.ready and payload.drivers.assigned_rows %}
+            {% for r in payload.drivers.assigned_rows[:10] %}
+              <tr>
+                <td>
+                  {{ r.full_name }}
+                  {% if r.driver_role and r.driver_role != 'Driver' %}
+                    <span class="dim">· {{ r.driver_role }}</span>
+                  {% endif %}
+                </td>
+                <td>{{ r.truck_id or r.imei }}</td>
+              </tr>
+            {% endfor %}
+          {% elif payload.drivers.ready %}
+            <tr><td colspan="2" class="dim">No drivers assigned right now.</td></tr>
+          {% else %}
+            <tr><td colspan="2" class="dim">Loading…</td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+
+  </div>
+
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    (function () {
+      // Poll /api/dashboard until `all_ready` is true, then update
+      // the tiles in place. Matches the preview page's progress pattern
+      // — no reload on every tick, just DOM patches.
+      const loadingNote = document.getElementById('loading-note');
+      const kpiStrip    = document.getElementById('kpi-strip');
+
+      function setText(selector, text) {
+        const el = document.querySelector(selector);
+        if (el) el.textContent = text;
+      }
+
+      function applyPayload(p) {
+        if (p.drivers) {
+          setText('[data-kpi="drivers"] [data-field="assigned"]', p.drivers.assigned);
+          setText('[data-kpi="drivers"] [data-field="total"]',
+                  'of ' + p.drivers.total + ' drivers');
+        }
+        if (p.incidents_today) {
+          setText('[data-kpi="incidents_today"] [data-field="total"]',
+                  p.incidents_today.total);
+          const bt = p.incidents_today.by_type || {};
+          const sub = document.querySelector('[data-kpi="incidents_today"] .kpi-sub');
+          if (sub) sub.textContent =
+            (bt.accident || 0) + ' acc · ' +
+            (bt.breakdown || 0) + ' brk · ' +
+            (bt.out_of_fuel || 0) + ' fuel · ' +
+            (bt.tyres_damaged || 0) + ' tyre';
+
+          // Detailed tile — header counts + table rows.
+          const tile = document.querySelector('[data-card="incidents_today"]');
+          if (tile) {
+            setText('[data-card="incidents_today"] [data-field="accident"]', bt.accident || 0);
+            setText('[data-card="incidents_today"] [data-field="breakdown"]', bt.breakdown || 0);
+            setText('[data-card="incidents_today"] [data-field="out_of_fuel"]', bt.out_of_fuel || 0);
+            setText('[data-card="incidents_today"] [data-field="tyres_damaged"]', bt.tyres_damaged || 0);
+            const bs = p.incidents_today.by_severity || {};
+            setText('[data-card="incidents_today"] [data-field="major"]', bs.major || 0);
+            setText('[data-card="incidents_today"] [data-field="minor"]', bs.minor || 0);
+
+            const tbody = document.querySelector('#incidents-table tbody');
+            if (tbody && p.incidents_today.ready) {
+              const rows = p.incidents_today.recent || [];
+              if (rows.length === 0) {
+                tbody.innerHTML =
+                  '<tr><td colspan="4" class="dim">No incidents logged today.</td></tr>';
+              } else {
+                tbody.innerHTML = rows.map(function (r) {
+                  let when = '';
+                  if (r.reported_at) {
+                    when = String(r.reported_at).substring(11, 16);  // HH:MM
+                  }
+                  const badgeClass = r.incident_type || '';
+                  const badgeText = (r.incident_type || '').replace(/_/g, ' ');
+                  return '<tr>' +
+                    '<td><span class="incident-badge ' + badgeClass + '">' + badgeText + '</span></td>' +
+                    '<td>' + (r.detail || '') + '</td>' +
+                    '<td>' + (r.location_text || r.truck_id || '—') + '</td>' +
+                    '<td class="num">' + when + '</td>' +
+                    '</tr>';
+                }).join('');
+              }
+            }
+          }
+        }
+        if (p.trucks_on_trip) {
+          setText('[data-kpi="trucks_on_trip"] [data-field="on_trip"]',
+                  p.trucks_on_trip.on_trip);
+          setText('[data-kpi="trucks_on_trip"] [data-field="total"]',
+                  'of ' + p.trucks_on_trip.total + ' Trucks');
+          // Rewrite the recent-entries table.
+          const tbody = document.querySelector('#trucks-table tbody');
+          if (tbody && p.trucks_on_trip.ready) {
+            const entries = p.trucks_on_trip.recent_entries || [];
+            if (entries.length === 0) {
+              tbody.innerHTML = '<tr><td colspan="2" class="dim">No trucks currently on a trip.</td></tr>';
+            } else {
+              tbody.innerHTML = entries.map(function (e) {
+                // entered_at is ISO ('2026-12-28T10:30:00+00:00'); show 'YYYY-MM-DD HH:MM'
+                let label = '';
+                if (e.entered_at) {
+                  label = String(e.entered_at).substring(0, 16).replace('T', ' ');
+                }
+                return '<tr><td>' + (e.truck_id || '') + '</td>' +
+                       '<td class="num">' + label + '</td></tr>';
+              }).join('');
+            }
+          }
+        }
+        if (p.reports_today) {
+          setText('[data-kpi="reports_today"] [data-field="total"]',
+                  p.reports_today.total);
+          const sub = document.querySelector('[data-kpi="reports_today"] .kpi-sub');
+          if (sub) sub.textContent =
+            p.reports_today.done + ' done · ' + p.reports_today.failed + ' failed';
+        }
+        if (p.users) {
+          setText('[data-kpi="users"] [data-field="total"]', p.users.total);
+          const br = p.users.by_role || {};
+          const sub = document.querySelector('[data-kpi="users"] .kpi-sub');
+          if (sub) sub.textContent =
+            (br.super_admin || 0) + ' super · ' +
+            (br.admin || 0) + ' admin · ' +
+            (br.user || 0) + ' user';
+        }
+        if (p.unacked_alerts) {
+          setText('[data-kpi="unacked_alerts"] [data-field="count"]',
+                  p.unacked_alerts.count);
+        }
+      }
+
+      let timer = null;
+      async function poll() {
+        try {
+          const r = await fetch('/api/dashboard');
+          if (!r.ok) return;
+          const j = await r.json();
+          applyPayload(j);
+          if (j.all_ready) {
+            if (loadingNote) loadingNote.hidden = true;
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      // First poll immediately, then every 10 s — forever.
+      //
+      // The previous version stopped polling once `all_ready` was true,
+      // which meant a *new* incident / report / assignment logged
+      // elsewhere stayed invisible until the page was reloaded. We now
+      // keep polling at a slower cadence: the cache in
+      // services/dashboard.py (60 s TTL) means repeated calls are cheap
+      // — most return the cached value without a network call, and the
+      // background refresh only kicks off every 60 s.
+      poll();
+      timer = setInterval(poll, 10000);
+    })();
+  </script>
+{% endblock %}

@@ -195,13 +195,58 @@ def resolve_device(query: str) -> tuple[dict | None, list[dict]]:
     return None, matches
 
 
+# ---------------------------------------------------------------------------
+# Cached IMEI → device index
+# ---------------------------------------------------------------------------
+# The old `lookup_device` did a linear scan over `get_devices()` per call
+# — that's O(n) per call, and worse: it called `get_devices()` which
+# *blocks on a Tracksolid device-list fetch* when the cache is cold.
+# The docstring said "does not trigger a Tracksolid call" but the code
+# didn't match — so any page that did `lookup_device(imei)` in a loop
+# (like `blueprints/incidents.py:_open_and_held_assignments`) blocked
+# the whole request on the first cold-cache call.
+#
+# Two fixes:
+#   1. Use `get_devices_cached_only()` (never triggers a network fetch).
+#      If the cache is cold → return None; the caller falls back to its
+#      own truck_id/imei fallback.
+#   2. Build a cached `{imei: device}` index lazily so lookups are O(1),
+#      not O(n). Indexed on the current `_devices_cache["data"]` object
+#      identity so a device-list refresh invalidates it automatically.
+
+_devices_by_imei_cache: dict = {"data_ref": None, "index": None}
+
+
+def _devices_by_imei() -> dict[str, dict] | None:
+    """Build (once per fetch) a {imei: device} index, or None if the
+    device cache is cold."""
+    devices = get_devices_cached_only()
+    if not devices:
+        return None
+    if _devices_by_imei_cache["data_ref"] is devices:
+        return _devices_by_imei_cache["index"]
+    idx = {
+        (d.get("imei") or ""): d
+        for d in devices
+        if d.get("imei")
+    }
+    _devices_by_imei_cache["data_ref"] = devices
+    _devices_by_imei_cache["index"] = idx
+    return idx
+
+
 def lookup_device(imei: str) -> dict | None:
-    """Fast exact-IMEI lookup against the cache (does not trigger a
-    Tracksolid call). Returns the raw device dict or None."""
+    """Exact-IMEI lookup against the cached device list.
+
+    Does NOT trigger a Tracksolid call. Returns the raw device dict or
+    None (the caller is expected to fall back to its own truck_id /
+    imei when this returns None — e.g. `blueprints/incidents` uses the
+    assignment's `truck_id` field).
+    """
     imei = (imei or "").strip()
     if not imei:
         return None
-    for d in get_devices():
-        if d.get("imei") == imei:
-            return d
-    return None
+    idx = _devices_by_imei()
+    if idx is None:
+        return None
+    return idx.get(imei)

@@ -161,6 +161,12 @@ def login():
         nxt = request.args.get("next")
         if nxt and nxt.startswith("/") and not nxt.startswith("//"):
             return redirect(nxt)
+        # Dashboard-holders land on the dashboard; everyone else on the
+        # search form. Both values already live in the session, so this
+        # is a dict read — zero extra queries.
+        if (profile.get("role") == "super_admin"
+                or "dashboard_view" in (profile.get("extra_roles") or [])):
+            return redirect(url_for("dashboard.index"))
         return redirect(url_for("index"))
 
     return _auth_render("auth/login.html")
