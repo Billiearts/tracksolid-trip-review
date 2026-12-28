@@ -32,8 +32,10 @@ from report_analysis import (
     _gbc_alarms_in_window,
     _prep_yard,
     _trips_from_gbc_alarms,
+    build_geoid_to_fence_map,
     summarise_events,
     summarise_stops,
+    summarise_town_overspeed,
     summarise_yard_from_prep,
     utc_str,
 )
@@ -312,9 +314,20 @@ def build_driver_history(
 
     behav_events = {k: 0 for k in
                     ("hard_braking", "hard_acceleration", "hard_cornering",
-                     "speeding_10", "speeding_20", "speeding_over_20")}
+                     "speeding_10", "speeding_20", "speeding_over_20",
+                     "town_10", "town_20", "town_over_20")}
     behav_max = {k: 0.0 for k in behav_events}
     behav_per_trip_max = {k: [] for k in behav_events}
+
+    # Town overspeed needs a geoid -> fence-name map. Build one per
+    # truck from that truck's whole-window alarms (which include every
+    # in/out boundary), so a trip that starts inside a fence keeps its
+    # town label. Per-truck is correct: a geoid belongs to one truck's
+    # fence set, and mixing trucks' maps would be wrong.
+    geoid_to_fence_by_imei: dict[str, dict[str, str]] = {
+        imei: build_geoid_to_fence_map(lst)
+        for imei, lst in alarms_by_imei.items()
+    }
 
     yard_visits: list[dict] = []
 
@@ -352,13 +365,40 @@ def build_driver_history(
         except Exception:
             log.exception("driver-history: summarise_events failed for %s",
                           t["start"])
-            e = {"counts": {k: 0 for k in behav_events},
-                 "max_speed": {k: 0.0 for k in behav_events}}
-        for k in behav_events:
+            e = {"counts": {k: 0 for k in
+                            ("hard_braking", "hard_acceleration",
+                             "hard_cornering", "speeding_10",
+                             "speeding_20", "speeding_over_20")},
+                 "max_speed": {k: 0.0 for k in
+                               ("hard_braking", "hard_acceleration",
+                                "hard_cornering", "speeding_10",
+                                "speeding_20", "speeding_over_20")}}
+        for k in ("hard_braking", "hard_acceleration", "hard_cornering",
+                  "speeding_10", "speeding_20", "speeding_over_20"):
             behav_events[k] += e["counts"].get(k, 0)
             behav_max[k] = max(behav_max[k], e["max_speed"].get(k, 0.0))
             if e["counts"].get(k, 0) > 0:
                 behav_per_trip_max[k].append(e["max_speed"].get(k, 0.0))
+
+        # Town overspeed — same accumulators so h.behaviours carries
+        # town_10 / town_20 / town_over_20 in driver-mode history too.
+        try:
+            town = summarise_town_overspeed(
+                trip_alarms,
+                geoid_to_fence=geoid_to_fence_by_imei.get(imei),
+            )
+        except Exception:
+            log.exception("driver-history: town overspeed failed for %s",
+                          t["start"])
+            town = {"counts": {k: 0 for k in
+                               ("town_10", "town_20", "town_over_20")},
+                    "max_speed": {k: 0.0 for k in
+                                  ("town_10", "town_20", "town_over_20")}}
+        for k in ("town_10", "town_20", "town_over_20"):
+            behav_events[k] += town["counts"].get(k, 0)
+            behav_max[k] = max(behav_max[k], town["max_speed"].get(k, 0.0))
+            if town["counts"].get(k, 0) > 0:
+                behav_per_trip_max[k].append(town["max_speed"].get(k, 0.0))
 
         try:
             prep_for_truck = yard_prep_by_imei.get(imei)

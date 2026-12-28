@@ -90,6 +90,11 @@ GBC_GEOIDS = frozenset({
 GBC_FENCE_NAME_FALLBACKS = ("TRIP TIME GBC", "GBC TRIP TIME")
 
 SPEED_LIMIT_KPH = 75.0
+# Town overspeed fences (the new OVERSPEED geo-fences) are set to a
+# 50 km/h limit — separate from the general 75 limit. The
+# `fenceOverspeed` alarm type fires when the truck exceeds the
+# fence's own limit (50), and its `speed` field is the actual speed.
+TOWN_SPEED_LIMIT_KPH = 50.0
 
 MIN_STOP_SECONDS     = 300
 MIN_REST_SECONDS     = 7200
@@ -819,6 +824,154 @@ def summarise_events(alarms: list[dict]) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Town overspeed (the new OVERSPEED geo-fences)
+# ---------------------------------------------------------------------------
+
+def _town_of_fence(fence_name: str) -> str:
+    """'AWASO OVERSPEED' -> 'AWASO'.
+       'BOGOSO OVERSPEED 2' -> 'BOGOSO'.
+       'APEMENYIM AGONA OVERSPEED' -> 'APEMENYIM AGONA'.
+
+    Trailing digits and the trailing word OVERSPEED are stripped; the
+    rest is the town name. Town names may contain spaces
+    (APEMENYIM AGONA), so we only strip the trailing tokens.
+    """
+    if not fence_name:
+        return ""
+    parts = fence_name.strip().upper().split()
+    while parts and parts[-1].isdigit():
+        parts.pop()
+    if parts and parts[-1] == "OVERSPEED":
+        parts.pop()
+    return " ".join(parts)
+
+
+def build_geoid_to_fence_map(alarms: list[dict]) -> dict[str, str]:
+    """Build a geoid -> fence-name map from the in/out fence alarms.
+
+    The `fenceOverspeed` alarm carries only a `geoid`; the human name is
+    recovered from the in/out fence alarms for the same geoid
+    (`alarmTypeName` = 'Enter geo-fence(AWASO OVERSPEED)' /
+    'Exit geo-fence(AWASO OVERSPEED)').
+
+    Factored out so `build_history` / `build_driver_history` can hoist
+    it once across the whole history window (and so per-trip calls can
+    reuse it) instead of rebuilding it per trip.
+    """
+    geoid_to_fence: dict[str, str] = {}
+    for a in alarms:
+        aid = (a.get("alertTypeId") or "").strip().lower()
+        if aid not in ("in", "out"):
+            continue
+        geoid = (a.get("geoid") or "").strip()
+        if not geoid:
+            continue
+        name = _alarm_fence_name(a)
+        if name and geoid not in geoid_to_fence:
+            geoid_to_fence[geoid] = name
+    return geoid_to_fence
+
+
+def summarise_town_overspeed(alarms: list[dict], *,
+                             geoid_to_fence: dict[str, str] | None = None
+                             ) -> dict:
+    """Town overspeed — `fenceOverspeed` alarms, grouped by town.
+
+    The `fenceOverspeed` alarm carries only a `geoid` (no fence name
+    in `alarmTypeName` — it's just 'Fence Overspeed alert'). The name
+    is recovered from the in/out fence alarms for the same geoid,
+    whose `alarmTypeName` is 'Enter geo-fence(AWASO OVERSPEED)' /
+    'Exit geo-fence(AWASO OVERSPEED)'. That gives a geoid -> fence
+    name -> town map.
+
+    `geoid_to_fence` is optional: when omitted, the map is built from
+    `alarms` (current-trip behaviour, unchanged). History callers can
+    hoist the map across the whole window and pass it in so per-trip
+    calls don't lose the label when a trip starts mid-fence.
+
+    Speed is bucketed relative to TOWN_SPEED_LIMIT_KPH (50 km/h):
+      town_10       — 50 < speed <= 60   (up to 10 over)
+      town_20       — 60 < speed <= 70   (10 to 20 over)
+      town_over_20  — speed > 70         (more than 20 over)
+
+    Returns:
+      {
+        "limit_kph": 50.0,
+        "counts":    {town_10, town_20, town_over_20},     # ints
+        "max_speed": {town_10, town_20, town_over_20},     # floats
+        "towns":     [{town, count, max_speed}, ...]       # sorted by count desc
+        "events":    [{time, town, speed, lat, lng}, ...]  # sorted by time
+        "total":     int,
+      }
+    """
+    # 1. Resolve the geoid -> fence-name map. Build it from the alarms
+    #    only when the caller didn't hoist one (current-trip call site).
+    if geoid_to_fence is None:
+        geoid_to_fence = build_geoid_to_fence_map(alarms)
+
+    # 2. Walk the fenceOverspeed alarms, bucket by speed vs the 50
+    #    limit, group by town.
+    counts = {k: 0 for k in ("town_10", "town_20", "town_over_20")}
+    max_speed = {k: 0.0 for k in counts}
+    events: list[dict] = []
+    by_town: dict[str, dict] = {}
+
+    for a in alarms:
+        if (a.get("alertTypeId") or "").strip().lower() != "fenceoverspeed":
+            continue
+        speed = _to_float(a.get("speed"))
+        over = speed - TOWN_SPEED_LIMIT_KPH
+        if over <= 0:
+            continue
+
+        bucket = ("town_10" if over < 10 else
+                  "town_20" if over < 20 else
+                  "town_over_20")
+        counts[bucket] += 1
+        max_speed[bucket] = max(max_speed[bucket], speed)
+
+        geoid = (a.get("geoid") or "").strip()
+        fence_name = geoid_to_fence.get(geoid, "")
+        if fence_name:
+            town = _town_of_fence(fence_name) or fence_name
+        else:
+            # No in/out alarm for this geoid in the window — fall
+            # back to a short geoid prefix so the event is still
+            # visible (rare: truck was already inside the fence at
+            # window start).
+            town = geoid[:8] if geoid else "?"
+
+        t = by_town.setdefault(town, {
+            "town": town, "count": 0, "max_speed": 0.0,
+        })
+        t["count"] += 1
+        t["max_speed"] = max(t["max_speed"], speed)
+
+        lat, lng = _alarm_coords(a)
+        events.append({
+            "time":  a.get("alertTime"),
+            "type":  "Town overspeed",
+            "kind":  bucket,
+            "speed": speed,
+            "town":  town,
+            "lat":   lat,
+            "lng":   lng,
+        })
+
+    events.sort(key=lambda e: e.get("time") or "")
+
+    return {
+        "limit_kph":   TOWN_SPEED_LIMIT_KPH,
+        "counts":      counts,
+        "max_speed":   max_speed,
+        "towns":       sorted(by_town.values(),
+                              key=lambda t: (-t["count"], t["town"])),
+        "events":      events,
+        "total":       len(events),
+    }
+
+
+# ---------------------------------------------------------------------------
 # History
 # ---------------------------------------------------------------------------
 
@@ -959,9 +1112,19 @@ def build_history(imei: str, reference: datetime, *,
 
     behav_events = {k: 0 for k in
                     ("hard_braking", "hard_acceleration", "hard_cornering",
-                     "speeding_10", "speeding_20", "speeding_over_20")}
+                     "speeding_10", "speeding_20", "speeding_over_20",
+                     "town_10", "town_20", "town_over_20")}
     behav_max = {k: 0.0 for k in behav_events}
     behav_per_trip_max = {k: [] for k in behav_events}
+
+    # Town overspeed needs a geoid -> fence-name map. Build it once
+    # across the whole history window (all alarms_with_time includes
+    # every in/out fence boundary), then pass it to each per-trip
+    # summarise_town_overspeed call. Without this, a trip that starts
+    # inside a fence would lose its town label (the in-alarm is before
+    # the trip start and not in trip_alarms).
+    geoid_to_fence = build_geoid_to_fence_map(
+        [a for a, _tt in alarms_with_time])
 
     yard_prep = _prep_yard(alarms)
     yard_visits: list[dict] = []
@@ -983,11 +1146,22 @@ def build_history(imei: str, reference: datetime, *,
                 rest_breaks_s.append(s["rest_break_seconds"])
 
         e = summarise_events(trip_alarms)
-        for k in behav_events:
+        for k in ("hard_braking", "hard_acceleration", "hard_cornering",
+                  "speeding_10", "speeding_20", "speeding_over_20"):
             behav_events[k] += e["counts"][k]
             behav_max[k] = max(behav_max[k], e["max_speed"][k])
             if e["counts"][k] > 0:
                 behav_per_trip_max[k].append(e["max_speed"][k])
+
+        # Town overspeed — aggregated into the same behav_* dicts so
+        # h.behaviours carries town_10 / town_20 / town_over_20.
+        town = summarise_town_overspeed(
+            trip_alarms, geoid_to_fence=geoid_to_fence)
+        for k in ("town_10", "town_20", "town_over_20"):
+            behav_events[k] += town["counts"][k]
+            behav_max[k] = max(behav_max[k], town["max_speed"][k])
+            if town["counts"][k] > 0:
+                behav_per_trip_max[k].append(town["max_speed"][k])
 
         visit = summarise_yard_from_prep(yard_prep, t["start"])
         if visit is not None:

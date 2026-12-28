@@ -99,12 +99,11 @@
             <label>Event {{ i + 1 }} — when?</label>
             <input type="datetime-local" name="of_time[]"
                    value="{{ ev.occurred_at[:16] if ev and ev.occurred_at else '' }}"
-                   required
                    style="width:100%;">
           </div>
           <div class="field" style="margin:0;">
             <label>Where?</label>
-            <select name="of_location[]" required style="width:100%;">
+            <select name="of_location[]" style="width:100%;">
               <option value="">— pick a location —</option>
               {% for loc in locations %}
                 <option value="{{ loc.id }}"
@@ -154,7 +153,7 @@
                 align-items:end;">
       <div class="field" style="margin:0;">
         <label>Issue</label>
-        <select name="issue_code[]" required style="width:100%;">
+        <select name="issue_code[]" style="width:100%;">
           <option value="">— pick one —</option>
           {% for r in breakdown_issues %}
             <option value="{{ r.code }}">{{ r.label }}</option>
@@ -163,7 +162,7 @@
       </div>
       <div class="field" style="margin:0;">
         <label>Where?</label>
-        <select name="location_id[]" required style="width:100%;">
+        <select name="location_id[]" style="width:100%;">
           <option value="">— pick a location —</option>
           {% for loc in locations %}
             <option value="{{ loc.id }}">{{ loc.name }}</option>

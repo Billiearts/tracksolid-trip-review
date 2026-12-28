@@ -333,7 +333,7 @@ def _run_export_job(job: dict) -> None:
 
     jobs_service.mark_running(reports_row_id)
     try:
-        write_bulk_excel(reports, TEMPLATE_PATH, out_path,
+        write_bulk_excel(reports, out_path,
                          per_trip_manual=per_trip_manual,
                          naming_field=naming_field)
         size = out_path.stat().st_size if out_path.exists() else None

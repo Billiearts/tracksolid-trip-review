@@ -644,7 +644,7 @@ def _run_preview_single(preview_id, trip, include_history,
 def _run_export(job_id, computed, out_path, manual):
     jobs.mark_running(job_id)
     try:
-        write_excel(computed, TEMPLATE_PATH, out_path, manual=manual)
+        write_excel(computed, None, out_path, manual=manual)
         size = out_path.stat().st_size if out_path.exists() else None
 
         # Auto-release the driver from the truck on a finished trip.
@@ -699,7 +699,7 @@ def _run_bulk_export(job_id, reports, out_path, per_trip_manual,
                      naming_field="truck"):
     jobs.mark_running(job_id)
     try:
-        write_bulk_excel(reports, TEMPLATE_PATH, out_path,
+        write_bulk_excel(reports, out_path,
                          per_trip_manual=per_trip_manual,
                          naming_field=naming_field)
         size = out_path.stat().st_size if out_path.exists() else None
@@ -2069,7 +2069,7 @@ def report_edit_meta(report_id):
             after_manual  = per_trip_manual.get(str(trip_index), {})
             # Always truck, matching _do_export_job_start and
             # services/job_worker.py. See the comment there.
-            write_bulk_excel(reports, TEMPLATE_PATH, out_path,
+            write_bulk_excel(reports, out_path,
                              per_trip_manual=per_trip_manual,
                              naming_field="truck")
             size = out_path.stat().st_size if out_path.exists() else None
@@ -2079,7 +2079,7 @@ def report_edit_meta(report_id):
             merged_manual = _merge_manual(row.get("manual_json") or {}, incoming)
             before_manual = row.get("manual_json") or {}
             after_manual  = merged_manual
-            write_excel(computed, TEMPLATE_PATH, out_path, manual=merged_manual)
+            write_excel(computed, None, out_path, manual=merged_manual)
             size = out_path.stat().st_size if out_path.exists() else None
             reports_repo.update_manual(report_id, merged_manual,
                                        filesize_bytes=size)

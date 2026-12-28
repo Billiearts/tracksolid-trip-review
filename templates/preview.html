@@ -151,8 +151,9 @@
         <button type="button" class="tab" data-tab="stops" role="tab">
           Stops &amp; Rests ({{ cur.count }} / {{ cur.rest_break_count or 0 }})
         </button>
+        {% set _tow_ev = c.town_overspeed.events|length if c.town_overspeed is defined and c.town_overspeed else 0 %}
         <button type="button" class="tab" data-tab="events" role="tab">
-          Events ({{ ev.events | length }})
+          Events ({{ ev.events | length + _tow_ev }})
         </button>
       </div>
 
@@ -300,6 +301,7 @@
             </div>
           {% endif %}
 
+          {% set tow = c.town_overspeed if c.town_overspeed is defined else None %}
           <div class="summary-col {% if not h %}summary-col-wide{% endif %}">
             <div class="summary-section">
               <h3>Driver Behaviour</h3>
@@ -312,6 +314,9 @@
                   <tr><td>Speeding &lt;10 kph over</td><td>{{ ev_count('speeding_10') }}</td><td>{{ ev_max_speed('speeding_10') }}</td></tr>
                   <tr><td>Speeding &lt;20 kph over</td><td>{{ ev_count('speeding_20') }}</td><td>{{ ev_max_speed('speeding_20') }}</td></tr>
                   <tr><td>Speeding &gt;20 kph over</td><td>{{ ev_count('speeding_over_20') }}</td><td>{{ ev_max_speed('speeding_over_20') }}</td></tr>
+                  <tr><td>Town overspeed &lt;10 kph over</td><td>{{ tow.counts.town_10 if tow else 0 }}</td><td>{{ '%.1f'|format(tow.max_speed.town_10) if tow and tow.max_speed else 0 }}</td></tr>
+                  <tr><td>Town overspeed &lt;20 kph over</td><td>{{ tow.counts.town_20 if tow else 0 }}</td><td>{{ '%.1f'|format(tow.max_speed.town_20) if tow and tow.max_speed else 0 }}</td></tr>
+                  <tr><td>Town overspeed &gt;20 kph over</td><td>{{ tow.counts.town_over_20 if tow else 0 }}</td><td>{{ '%.1f'|format(tow.max_speed.town_over_20) if tow and tow.max_speed else 0 }}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -332,6 +337,24 @@
                         <td>{{ hist_behav(k, 'avg_max_speed') }}</td>
                       </tr>
                     {% endfor %}
+                    <tr>
+                      <td>Town overspeed &lt;10 kph over</td>
+                      <td>{{ hist_behav('town_10', 'total_events') }}</td>
+                      <td>{{ hist_behav('town_10', 'max_speed') }}</td>
+                      <td>{{ hist_behav('town_10', 'avg_max_speed') }}</td>
+                    </tr>
+                    <tr>
+                      <td>Town overspeed &lt;20 kph over</td>
+                      <td>{{ hist_behav('town_20', 'total_events') }}</td>
+                      <td>{{ hist_behav('town_20', 'max_speed') }}</td>
+                      <td>{{ hist_behav('town_20', 'avg_max_speed') }}</td>
+                    </tr>
+                    <tr>
+                      <td>Town overspeed &gt;20 kph over</td>
+                      <td>{{ hist_behav('town_over_20', 'total_events') }}</td>
+                      <td>{{ hist_behav('town_over_20', 'max_speed') }}</td>
+                      <td>{{ hist_behav('town_over_20', 'avg_max_speed') }}</td>
+                    </tr>
                   </tbody>
                 </table>
               </div>
@@ -458,6 +481,39 @@
           </table>
         {% else %}
           <p class="muted">No events recorded in this window.</p>
+        {% endif %}
+
+        {% set tow = c.town_overspeed if c.town_overspeed is defined else None %}
+        {% if tow and tow.events %}
+          <h3 style="margin-top: 1.5rem;">
+            Town overspeed (limit {{ tow.limit_kph | round(0) | int }} km/h)
+          </h3>
+          <table class="preview-table">
+            <thead>
+              <tr><th>#</th><th>Time</th><th>Town</th><th>Speed (kph)</th><th></th></tr>
+            </thead>
+            <tbody>
+              {% for e in tow.events %}
+                <tr>
+                  <td>{{ loop.index }}</td>
+                  <td style="text-align: left;">{{ e.time }}</td>
+                  <td style="text-align: left;">{{ e.town }}</td>
+                  <td>{{ '%.1f' | format(e.speed) }}</td>
+                  <td style="text-align: right;">
+                    {% if e.lat is not none and e.lng is not none %}
+                      <button type="button" class="event-map-btn"
+                              data-lat="{{ e.lat }}" data-lng="{{ e.lng }}"
+                              data-label="Town overspeed — {{ e.town }}"
+                              data-time="{{ e.time }}"
+                              data-kind="{{ e.kind }}">Map</button>
+                    {% else %}
+                      <span class="muted" style="font-size:0.75rem;" title="No coordinates in this alarm">no fix</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
         {% endif %}
       </div>
     </div>
@@ -1538,6 +1594,15 @@
               });
             });
           }
+
+          // Disable every field at load — the picker starts with all
+          // type-specific groups hidden (no type selected yet), but the
+          // `required` inputs inside would otherwise fail HTML5 form
+          // validation on the OUTER export form when the user clicks
+          // Export (they're hidden, so the browser can't focus them to
+          // show the validation message, and the submit aborts with
+          // "An invalid form control ... is not focusable").
+          showFieldsFor('');
 
           picker.querySelectorAll('.no-inc-type-btn').forEach(function (btn) {
             btn.addEventListener('click', function (ev) {

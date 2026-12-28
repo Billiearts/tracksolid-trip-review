@@ -37,14 +37,15 @@ from services import incidents as _incidents_svc  # noqa: E402
 
 from report_analysis import (  # noqa: F401
     GBC_GEOIDS, MIN_STOP_SECONDS, MIN_REST_SECONDS,
-    YARD_STATIONS, YARD_LOOKBACK, FMT,
+    YARD_STATIONS, YARD_LOOKBACK, FMT, TOWN_SPEED_LIMIT_KPH,
     utc_str, parse_utc, history_window,
     find_trips, fetch_track, summarise_stops,
     summarise_yard, summarise_events, build_history,
+    summarise_town_overspeed,
 )
 
 from report_excel import (  # noqa: F401
-    fill_sheet, fill_template, write_bulk_excel, _sanitise_sheet_name,
+    fill_template, write_bulk_excel, _sanitise_sheet_name,
 )
 
 
@@ -187,6 +188,26 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
     else:
         log.info("      yard visit: none before this trip")
 
+    # Town overspeed (the new OVERSPEED geo-fences, 50 km/h limit).
+    try:
+        town_overspeed = summarise_town_overspeed(alarms_in_trip)
+        if town_overspeed["total"]:
+            log.info("      town overspeed: %d event(s) across %d town(s)",
+                     town_overspeed["total"],
+                     len(town_overspeed["towns"]))
+    except Exception:
+        log.exception("compute_report: town overspeed summarise failed")
+        town_overspeed = {
+            "limit_kph": TOWN_SPEED_LIMIT_KPH,
+            "counts":    {k: 0 for k in
+                          ("town_10", "town_20", "town_over_20")},
+            "max_speed": {k: 0.0 for k in
+                          ("town_10", "town_20", "town_over_20")},
+            "towns":     [],
+            "events":    [],
+            "total":     0,
+        }
+
     # Resolve the driver early — the history block needs it to decide
     # between truck-scoped (legacy) and driver-scoped history.
     resolved_driver_id   = driver_id
@@ -305,6 +326,7 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
         "trip_end":          trip_end,
         "stops":             stops,
         "events":            events,
+        "town_overspeed":    town_overspeed,
         "yard":              yard,
         "history":           history,
         "history_by_driver": history_by_driver,
@@ -317,14 +339,14 @@ def compute_report(*, imei: str, truck_id: str, driver_name: str,
     }
 
 
-def write_excel(computed: dict, template_path: Path, output_path: Path,
+def write_excel(computed: dict, template_path: Path | None, output_path: Path,
                 *,
                 created_by: str | None = None,
                 created_by_email: str | None = None,
                 manual: dict | None = None) -> None:
     log.info("[write] Writing %s ...", output_path)
     fill_template(
-        template_path, output_path,
+        output_path,
         truck_id=computed["truck_id"],
         driver_name=computed["driver_name"],
         trip_start=computed["trip_start"],
@@ -334,6 +356,8 @@ def write_excel(computed: dict, template_path: Path, output_path: Path,
         yard=computed.get("yard"),
         history=computed["history"],
         manual=manual,
+        town_overspeed=computed.get("town_overspeed"),
+        incidents=computed.get("incidents"),
     )
 
     ts = computed["trip_start"]
@@ -387,5 +411,5 @@ def build_report(*, imei: str, truck_id: str, driver_name: str,
         driver_id=driver_id,
         begin=begin, end=end, include_history=include_history,
     )
-    write_excel(computed, template_path, output_path, manual=manual)
+    write_excel(computed, None, output_path, manual=manual)
     return computed
