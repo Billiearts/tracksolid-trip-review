@@ -1,64 +1,193 @@
-import pytest
+"""
+test_report_write.py — export pipeline: write_excel / write_bulk_excel /
+regenerate round-trips.
+
+Covers:
+  * report.write_excel(computed, None, output_path, manual=…) writes a
+    file with the code-built layout (no template path)
+  * report_excel.write_bulk_excel(reports, output_path, …) writes one
+    sheet per trip
+  * the arity fixes: write_excel accepts template_path as an ignored
+    positional; write_bulk_excel accepts the old 3-positional call
+    (reports, TEMPLATE_PATH, output_path) — but our current call sites
+    use the 2-positional form
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
 from pathlib import Path
+
+import pytest
 from openpyxl import load_workbook
-from report_excel import fill_sheet, _sanitise_sheet_name, _containing_merge
-from report import write_bulk_excel
-from config import TEMPLATE_PATH  # <-- add this
 
-def _anchor_of(ws, row, col):
-    """Return (row, col) of the top-left anchor of the merge containing
-    (row, col), or (row, col) if not merged."""
-    from openpyxl.utils import get_column_letter
-    coord = f"{get_column_letter(col)}{row}"
-    for mr in ws.merged_cells.ranges:
-        if coord in mr:
-            return mr.min_row, mr.min_col
-    return row, col
+import report as rp
+import report_excel as rx
 
-def test_fill_sheet_output(tmp_path):
-    out = tmp_path / "out.xlsx"
-    from shutil import copyfile
-    copyfile(TEMPLATE_PATH, out)
 
-    wb = load_workbook(out)
-    ws = wb["Sheet1"]
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
 
-    fill_sheet(
-        ws,
-        truck_id="GT TEST",
-        driver_name="TEST DRIVER",
-        trip_start=None, trip_end=None,
-        stops={"count": 5, "total_seconds": 3600, "rest_break_seconds": 7200},
-        events={
-            "counts": {"hard_braking": 1, "hard_acceleration": 2, "hard_cornering": 3,
-                       "speeding_10": 0, "speeding_20": 0, "speeding_over_20": 0},
-            "max_speed": {"hard_braking": 60, "hard_acceleration": 70, "hard_cornering": 50,
-                          "speeding_10": 0, "speeding_20": 0, "speeding_over_20": 0},
-        },
-        yard=None,
-        history=None,
-        manual={"comments": "Test comment", "maintenance_issues": "Oil change"},
-    )
+def _empty_events():
+    kinds = ("hard_braking", "hard_acceleration", "hard_cornering",
+             "speeding_10", "speeding_20", "speeding_over_20")
+    return {
+        "counts":    {k: 0 for k in kinds},
+        "max_speed": {k: 0.0 for k in kinds},
+    }
 
-    # Hard acceleration row: count in E, max speed in F
-    acc_row = None
-    for row in ws.iter_rows(min_col=1, max_col=1):
-        if row[0].value and "Hard acceleration" in str(row[0].value):
-            acc_row = row[0].row
-            break
-    assert acc_row is not None
-    assert ws.cell(row=acc_row, column=5).value == 2
-    assert ws.cell(row=acc_row, column=6).value == 70
 
-    # Comments row: read the merge anchor, not the MergedCell
-    comments_row = None
-    for row in ws.iter_rows(min_col=1, max_col=1):
-        if row[0].value == "Comments":
-            comments_row = row[0].row
-            break
-    assert comments_row is not None
+def _empty_stops():
+    return {
+        "count": 0, "total_seconds": 0,
+        "rest_break_seconds": 0, "rest_break_count": 0,
+        "rest_break_longest_s": 0,
+    }
 
-    anchor_row, anchor_col = _anchor_of(ws, comments_row, 4)
-    cell = ws.cell(row=anchor_row, column=anchor_col)
-    assert cell.value == "Test comment"
-    assert cell.alignment.wrap_text is True
+
+def _empty_town_overspeed():
+    return {
+        "limit_kph": 50.0,
+        "counts":    {"town_10": 0, "town_20": 0, "town_over_20": 0},
+        "max_speed": {"town_10": 0.0, "town_20": 0.0, "town_over_20": 0.0},
+        "towns": [],
+        "events": [],
+        "total": 0,
+    }
+
+
+def _computed(truck_id="GT TEST-1", driver_name="Test Driver"):
+    return {
+        "truck_id":          truck_id,
+        "driver_id":         None,
+        "driver_name":       driver_name,
+        "imei":              "865135061397954",
+        "assignment_id":     None,
+        "query_begin":       datetime(2026, 12, 18, tzinfo=timezone.utc),
+        "query_end":         datetime(2026, 12, 21, tzinfo=timezone.utc),
+        "trip_start":        datetime(2026, 12, 18, 17, 28, 6, tzinfo=timezone.utc),
+        "trip_end":          datetime(2026, 12, 21, 12, 34, 46, tzinfo=timezone.utc),
+        "stops":             _empty_stops(),
+        "events":            _empty_events(),
+        "town_overspeed":    _empty_town_overspeed(),
+        "yard":              None,
+        "history":           None,
+        "history_by_driver": False,
+        "trips":             [],
+        "alarm_count":       0,
+        "parking_count":     0,
+        "track_count":       0,
+        "incidents":         [],
+        "generated_at":      datetime.now(timezone.utc),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 1. write_excel — the new signature (computed, None, output_path, …)
+# ---------------------------------------------------------------------------
+
+class TestWriteExcel:
+    def test_writes_valid_workbook(self, tmp_path):
+        out = tmp_path / "single.xlsx"
+        rp.write_excel(_computed(), None, out, manual={})
+        assert out.exists()
+        wb = load_workbook(out)
+        assert "Sheet1" in wb.sheetnames
+        ws = wb["Sheet1"]
+        assert ws["D8"].value == "GT TEST-1"
+        assert ws["D9"].value == "Test Driver"
+
+    def test_accepts_template_path_as_ignored_positional(self, tmp_path):
+        """The old 3-positional form (computed, TEMPLATE_PATH, out)
+        still binds — template_path is ignored but doesn't crash."""
+        out = tmp_path / "single.xlsx"
+        rp.write_excel(_computed(), Path("/nonexistent/template.xlsx"), out,
+                       manual={})
+        assert out.exists()
+
+    def test_writes_meta_sidecar(self, tmp_path):
+        out = tmp_path / "single.xlsx"
+        rp.write_excel(_computed(), None, out, manual={})
+        sidecar = out.with_suffix(".meta.json")
+        assert sidecar.exists()
+
+
+# ---------------------------------------------------------------------------
+# 2. write_bulk_excel — one sheet per trip
+# ---------------------------------------------------------------------------
+
+class TestWriteBulkExcel:
+    def test_one_sheet_per_report(self, tmp_path):
+        reports = [_computed(truck_id="GT A-1"),
+                   _computed(truck_id="GT B-2"),
+                   _computed(truck_id="GT C-3")]
+        out = tmp_path / "bulk.xlsx"
+        rx.write_bulk_excel(reports, out)
+        wb = load_workbook(out)
+        assert len(wb.sheetnames) == 3
+        # Each sheet's D8 carries the truck id from that report.
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            assert ws["D8"].value in ("GT A-1", "GT B-2", "GT C-3")
+
+    def test_sheet_names_deduplicated(self, tmp_path):
+        reports = [_computed(truck_id="GT SAME"),
+                   _computed(truck_id="GT SAME")]
+        out = tmp_path / "bulk.xlsx"
+        rx.write_bulk_excel(reports, out)
+        wb = load_workbook(out)
+        # Two sheets, different names (e.g. "GT SAME" and "GT SAME (2)").
+        assert len(wb.sheetnames) == 2
+        assert len(set(wb.sheetnames)) == 2
+
+    def test_sheet_name_sanitised(self, tmp_path):
+        """Characters invalid for a sheet name are replaced."""
+        reports = [_computed(truck_id="GT/WEIRD:NAME?*[]")]
+        out = tmp_path / "bulk.xlsx"
+        rx.write_bulk_excel(reports, out)
+        wb = load_workbook(out)
+        # The sheet name must be ≤31 chars, no forbidden chars.
+        name = wb.sheetnames[0]
+        assert len(name) <= 31
+        for bad in '[]:*?/\\':
+            assert bad not in name
+
+    def test_empty_reports_raises(self, tmp_path):
+        with pytest.raises(ValueError):
+            rx.write_bulk_excel([], tmp_path / "empty.xlsx")
+
+
+# ---------------------------------------------------------------------------
+# 3. write_excel via app.py:report_edit_meta — regenerate path
+# ---------------------------------------------------------------------------
+# The route path (app.py:report_edit_meta) calls
+#   write_excel(computed, None, out_path, manual=merged_manual)   [single]
+#   write_bulk_excel(reports, out_path, per_trip_manual=…, …)     [bulk]
+# — the arities are the ones the tests above cover. Here we just verify
+# the single-trip route's write path produces a valid file end-to-end
+# against a fake computed dict.
+
+class TestReportRegenerateArity:
+    def test_write_excel_from_route_positional_match(self, tmp_path):
+        """Mirror the exact call the route does so a signature change
+        breaks the test."""
+        out = tmp_path / "regenerate.xlsx"
+        computed = _computed()
+        manual = {"waybill_no": "HLG-1254"}
+        # This is the exact call from app.py:report_edit_meta:
+        rp.write_excel(computed, None, out, manual=manual)
+        assert out.exists()
+        wb = load_workbook(out)
+        ws = wb["Sheet1"]
+        assert ws["D7"].value == "HLG-1254"
+
+    def test_write_bulk_excel_from_worker_positional_match(self, tmp_path):
+        """Mirror the exact call from job_worker._run_export_job."""
+        reports = [_computed(truck_id="GT A-1")]
+        out = tmp_path / "bulk.xlsx"
+        rx.write_bulk_excel(reports, out,
+                            per_trip_manual={},
+                            naming_field="truck")
+        assert out.exists()
+        wb = load_workbook(out)
+        assert len(wb.sheetnames) == 1

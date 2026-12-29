@@ -256,10 +256,9 @@
           <label for="release_reason">Release reason</label>
           <select id="release_reason" name="reason">
             <option value="manual">Manual (normal end of shift)</option>
-            <option value="accident">Accident — keep trip attributed</option>
-            <option value="breakdown">Breakdown — keep trip attributed</option>
-            <option value="recovery">Recovery — keep trip attributed</option>
-            <option value="demo">Demo / test — keep trip attributed (12 h window)</option>
+            <option value="accident">Accident</option>
+            <option value="breakdown">Breakdown</option>
+            <option value="recovery">Recovery</option>
           </select>
           <p id="hold-note" class="muted"
              style="font-size:0.78rem;margin:0.35rem 0 0;" hidden>
@@ -403,8 +402,39 @@
   {% endif %}
 </div>
 
-<div class="card">
-  <h3 style="font-size:0.95rem; margin:0 0 0.75rem;">Assignment history</h3>
+# How many assignment-history rows the driver detail page shows by
+# default, and the allowed per-page options the selector offers.
+# The full list is still fetched from Supabase — we just slice it
+# in the template. No paa<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:baseline;
+              gap:1rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+    <h3 style="font-size:0.95rem;margin:0;">Assignment history</h3>
+
+    {% if assignments %}
+      <form method="get"
+            action="{{ url_for('drivers.detail', driver_id=driver.id) }}"
+            style="display:flex;align-items:center;gap:0.4rem;margin:0;">
+        <label for="history-per-page"
+               style="margin:0;font-size:0.82rem;color:#6b7280;">
+          Show
+        </label>
+        <select id="history-per-page"
+                name="per_page"
+                style="width:auto;font-size:0.85rem;padding:0.3rem 0.5rem;"
+                onchange="this.form.submit();">
+          {% for n in per_page_options %}
+            <option value="{{ n }}" {% if per_page == n %}selected{% endif %}>
+              {{ n }}
+            </option>
+          {% endfor %}
+        </select>
+        <span style="font-size:0.82rem;color:#6b7280;">
+          most recent
+        </span>
+      </form>
+    {% endif %}
+  </div>
+
   {% if assignments %}
     <div class="table-scroll">
       <table class="admin-table admin-table-history">
@@ -420,7 +450,7 @@
           </tr>
         </thead>
         <tbody>
-          {% for a in assignments %}
+          {% for a in assignments[:per_page] %}
             <tr>
               <td style="white-space: nowrap;">{{ a.truck_id }}</td>
               <td style="white-space: nowrap;">{{ a.assigned_at.strftime('%Y-%m-%d') }}<br><span class="muted" style="font-size:0.85em;">{{ a.assigned_at.strftime('%H:%M') }}</span></td>
@@ -479,10 +509,73 @@
         </tbody>
       </table>
     </div>
+    <p class="muted" style="font-size:0.8rem;margin:0.5rem 0 0;">
+      Showing {{ assignments[:per_page]|length }} of {{ total_assignments }}
+      assignment{{ 's' if total_assignments != 1 else '' }}.
+    </p>
   {% else %}
     <p class="muted">No assignments yet.</p>
   {% endif %}
-</div>
+</div>gination: the selector changes how many of
+# the (already-fetched, already-sorted) most recent rows are visible.
+_ASSIGNMENT_HISTORY_PER_PAGE_DEFAULT = 5
+_ASSIGNMENT_HISTORY_PER_PAGE_OPTIONS = (5, 10, 15, 20, 50)
+
+
+@bp.route("/<driver_id>")
+@login_required
+def detail(driver_id):
+    _require_view()
+    driver = drivers_svc.get_driver(driver_id)
+    if not driver:
+        flash("Driver not found.", "error")
+        return redirect(url_for("drivers.index"))
+    if driver.get("deleted_at") and not _is_admin():
+        flash("Driver not found.", "error")
+        return redirect(url_for("drivers.index"))
+
+    assignments = drivers_svc.list_assignments(driver_id=driver_id, limit=500)
+    current = next((a for a in assignments if a["released_at"] is None), None)
+
+    # Per-page slice size for the assignment-history table. The select
+    # in the template submits `?per_page=N`; we validate against the
+    # allowed list to prevent nonsense values from shrinking/expanding
+    # the table arbitrarily.
+    try:
+        per_page = int(request.args.get("per_page",
+                                        _ASSIGNMENT_HISTORY_PER_PAGE_DEFAULT))
+    except (TypeError, ValueError):
+        per_page = _ASSIGNMENT_HISTORY_PER_PAGE_DEFAULT
+    if per_page not in _ASSIGNMENT_HISTORY_PER_PAGE_OPTIONS:
+        per_page = _ASSIGNMENT_HISTORY_PER_PAGE_DEFAULT
+
+    rest_until_dt = None
+    rest_hours = 0.0
+    if not current:
+        try:
+            rest_until_dt = drivers_svc.rest_until(driver_id)
+            rest_hours = drivers_svc.get_rest_period_hours()
+        except Exception:
+            log.exception("detail: rest-period lookup failed for %s",
+                          driver_id)
+
+    return render_template(
+        "drivers/detail.html",
+        driver=driver,
+        assignments=assignments,
+        current=current,
+        rest_until=rest_until_dt,
+        rest_period_hours=rest_hours,
+        can_edit=_can_edit(),
+        can_assign=_can_assign(),
+        can_override_rest=_can_override_rest(),
+        can_view_reports=_can_view_reports(),
+        is_admin=_is_admin(),
+        # Assignment-history slice config.
+        per_page=per_page,
+        per_page_options=_ASSIGNMENT_HISTORY_PER_PAGE_OPTIONS,
+        total_assignments=len(assignments),
+    )
 
 {% if not current and not driver.deleted_at and can_assign %}
 <script>

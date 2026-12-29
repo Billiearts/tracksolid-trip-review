@@ -298,12 +298,19 @@ def find_trips(imei: str, begin: datetime, end: datetime) -> list[dict]:
 _track_cache: dict = {}
 _track_cache_lock = threading.Lock()
 _TRACK_CACHE_TTL = 900
-_TRACK_CACHE_MAX = 500
+_TRACK_CACHE_MAX = 100   # was 500 — a full track for one trip is smaller
+                          # than a 7-day chunk, but 500 is still a lot
 
 _track_chunk_cache: dict = {}
 _track_chunk_cache_lock = threading.Lock()
-_TRACK_CHUNK_CACHE_TTL = 3600
-_TRACK_CHUNK_CACHE_MAX = 500
+# Was 3600 s / 500 entries. 500 entries × a few MB each = too much
+# memory for a small Render instance; a track chunk for a busy 7-day
+# window can be 5-20 MB, and bulk exports warm dozens of chunks. Cut
+# the TTL to 10 minutes (a chunk's useful life is within a single
+# search session) and cap at 50 entries — 50 × 10 MB ≈ 500 MB worst
+# case, and typically much less.
+_TRACK_CHUNK_CACHE_TTL = 600
+_TRACK_CHUNK_CACHE_MAX = 50
 
 
 def _track_cache_get(key):
@@ -924,8 +931,8 @@ def summarise_town_overspeed(alarms: list[dict], *,
         if over <= 0:
             continue
 
-        bucket = ("town_10" if over < 10 else
-                  "town_20" if over < 20 else
+        bucket = ("town_10" if over <= 10 else
+                  "town_20" if over <= 20 else
                   "town_over_20")
         counts[bucket] += 1
         max_speed[bucket] = max(max_speed[bucket], speed)

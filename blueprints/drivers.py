@@ -407,6 +407,15 @@ def delete_driver(driver_id):
     return redirect(url_for("drivers.index"))
 
 
+# How many assignment-history rows the driver detail page shows by
+# default, and the allowed per-page options the selector offers.
+# The full list is still fetched from Supabase — we just slice it
+# in the template. No pagination: the selector changes how many of
+# the (already-fetched, already-sorted) most recent rows are visible.
+_ASSIGNMENT_HISTORY_PER_PAGE_DEFAULT = 5
+_ASSIGNMENT_HISTORY_PER_PAGE_OPTIONS = (5, 10, 15, 20, 50)
+
+
 @bp.route("/<driver_id>")
 @login_required
 def detail(driver_id):
@@ -421,6 +430,18 @@ def detail(driver_id):
 
     assignments = drivers_svc.list_assignments(driver_id=driver_id, limit=500)
     current = next((a for a in assignments if a["released_at"] is None), None)
+
+    # Per-page slice size for the assignment-history table. The select
+    # in the template submits `?per_page=N`; we validate against the
+    # allowed list to prevent nonsense values from shrinking/expanding
+    # the table arbitrarily.
+    try:
+        per_page = int(request.args.get("per_page",
+                                        _ASSIGNMENT_HISTORY_PER_PAGE_DEFAULT))
+    except (TypeError, ValueError):
+        per_page = _ASSIGNMENT_HISTORY_PER_PAGE_DEFAULT
+    if per_page not in _ASSIGNMENT_HISTORY_PER_PAGE_OPTIONS:
+        per_page = _ASSIGNMENT_HISTORY_PER_PAGE_DEFAULT
 
     rest_until_dt = None
     rest_hours = 0.0
@@ -442,8 +463,12 @@ def detail(driver_id):
         can_edit=_can_edit(),
         can_assign=_can_assign(),
         can_override_rest=_can_override_rest(),
-        can_view_reports=_can_view_reports(),  # <-- Added this
+        can_view_reports=_can_view_reports(),
         is_admin=_is_admin(),
+        # Assignment-history slice config.
+        per_page=per_page,
+        per_page_options=_ASSIGNMENT_HISTORY_PER_PAGE_OPTIONS,
+        total_assignments=len(assignments),
     )
 
 @bp.route("/<driver_id>/report", methods=["GET", "POST"])
